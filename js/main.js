@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CLOCK APP - main.js (v1)
+   CLOCK APP - main.js (v2)
    index.html needs only:
      <script src="designs.js"></script>   (optional, for the Widgets tab)
      <script src="main.js"></script>
@@ -1566,13 +1566,15 @@ function wgtHtml(id) {
   return '<div class="wgt' + (d && d.w2 ? ' w2' : '') + '" data-wg="' + id + '"></div>';
 }
 
-// repaints every visible design tile only when its HTML really changed
+// repaints every visible design tile only when its HTML really changed.
+// A broken design can no longer stop the rest of the code (try/catch).
 function paintAll(now) {
   now = now || new Date();
   each(document.querySelectorAll('.wgt[data-wg]'), function (el) {
     const d = wgDesign(el.dataset.wg);
-    if (!d || !el.offsetParent) return;
-    const s = d.h(now);
+    if (!d || !el.getClientRects().length) return;
+    let s;
+    try { s = d.h(now); } catch (err) { s = '<div class="wcol" style="font-size:14px;opacity:.6">Design error</div>'; }
     if (el._s !== s) { el._s = s; el.innerHTML = s; }
   });
 }
@@ -1593,6 +1595,8 @@ function initWidgetsTab() {
   });
 }
 
+// widget popup. Buttons are connected FIRST, the preview is painted after,
+// so the buttons always work.
 function openWidgetSheet(id, origin) {
   const d = wgDesign(id);
   if (!d) return;
@@ -1603,7 +1607,6 @@ function openWidgetSheet(id, origin) {
       : '<div class="acts"><button class="bt pri" id="wgPhone">Phone home screen</button></div>') +
     '<div class="acts"><button class="bt" id="wgFs">Full screen</button><button class="bt" id="done">Close</button></div>';
   openSheet(h, 'widget', origin);
-  paintAll();
 
   let tr = false;
   $('wgFs').onclick = function () { closeSheet(); openFull(id); };
@@ -1618,6 +1621,9 @@ function openWidgetSheet(id, origin) {
     $('wgPhone').onclick = function () { openPhoneSheet(id); };
   }
   finishSheet();
+
+  paintAll();
+  setTimeout(paintAll, 60);
 }
 
 function openFull(id) {
@@ -1634,25 +1640,28 @@ function openFull(id) {
   f.innerHTML = wgtHtml(id);
   f.classList.add('open');
   paintAll();
+  setTimeout(paintAll, 60);
   if (f.requestFullscreen) f.requestFullscreen().catch(function () {});
 }
 
 /* ---- real launcher widgets (Android APK only) ---- */
-const WIDGET_HELP = 'Long-press the home screen, tap Widgets, choose Clock (within 10 min). It uses the design you picked.';
+const WIDGET_HELP = 'Long-press the home screen, tap Widgets, choose Clock.';
 let lastWgSync = '';
 
 function syncWidgetData() {
   if (!CW) return;
-  const data = { fmt: globalSet.wgFmt, events: '[]' };
+  const data = { fmt: globalSet.wgFmt };
   const sig = JSON.stringify(data);
   if (sig === lastWgSync) return;
   lastWgSync = sig;
-  CW.sync(data).catch(function () {});
+  try { CW.sync(data).catch(function () {}); } catch (e) {}
 }
 
 function pinWidget(id, transparent) {
+  lastWgSync = '';
   syncWidgetData();
-  CW.pin({ type: id, transparent: !!transparent, wide: !!wgDesign(id).w2, fmt: globalSet.wgFmt }).then(function (r) {
+  const d = wgDesign(id);
+  CW.pin({ type: id, transparent: !!transparent, wide: !!(d && d.w2), fmt: globalSet.wgFmt }).then(function (r) {
     toast(r && r.requested ? 'Confirm on the screen to place the widget' : WIDGET_HELP, { ms: 6000 });
   }).catch(function () { toast(WIDGET_HELP, { ms: 6000 }); });
 }
@@ -1660,9 +1669,9 @@ function pinWidget(id, transparent) {
 function openPhoneSheet(id) {
   const standalone = window.matchMedia && matchMedia('(display-mode: standalone)').matches;
   const h = head('Phone home screen', 'phBack') +
-    '<div class="sn mid" style="line-height:1.55;text-align:left">A web app cannot put a live widget on the launcher by itself. ' +
-    'Install the Android APK to get real home screen widgets. Meanwhile, install this page to the home screen and use ' +
-    '<b>Full screen</b> on any design to turn the phone into a desk clock.</div>' +
+    '<div class="sn mid" style="line-height:1.55;text-align:left">A web page cannot put a live widget on the home screen. ' +
+    'Install the Android APK (from GitHub Actions) and open this screen inside the app: then the button adds a real widget, with an optional transparent background. ' +
+    'Meanwhile use <b>Full screen</b> to turn the phone into a desk clock.</div>' +
     (installEvt && !standalone ? '<div class="acts"><button class="bt pri" id="phInstall">Install app</button></div>' : '') +
     '<div class="acts"><button class="bt" id="done">Close</button></div>';
   openSheet(h, 'widget');
