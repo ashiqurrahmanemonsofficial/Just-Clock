@@ -12,7 +12,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: actions/setup-java@v4
@@ -21,6 +21,13 @@ jobs:
           java-version: 21
 
       - run: npm ci
+
+      - name: www ফোল্ডার তৈরি
+        run: |
+          rm -rf www
+          mkdir www
+          cp -r css js www/
+          cp index.html manifest.json sw.js sw-notify.js widget.html digits.ttf www/
 
       - name: android প্রজেক্ট অসম্পূর্ণ হলে নতুন করে তৈরি
         run: |
