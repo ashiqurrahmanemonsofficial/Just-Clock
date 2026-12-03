@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clock App</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- Google Material Icons -->
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
+</head>
+<body>
+
+    <!-- Top App Bar -->
+    <header class="top-bar">
+        <h2 id="screen-title">Alarm</h2>
+        <button class="icon-btn" id="settings-btn" onclick="openSettings()">
+            <span class="material-icons-round">more_vert</span>
+        </button>
+    </header>
+
+    <!-- Main Content Area -->
+    <main id="main-content">
+        
+        <!-- Alarm Screen -->
+        <section id="alarm-screen" class="screen active">
+            <p class="subtitle">All alarms turned off</p>
+            <div class="alarm-card">
+                <div>
+                    <h1>3:50 <span>AM</span></h1>
+                    <p>Mon Tue Wed Thu | Wake up</p>
+                </div>
+                <label class="switch">
+                    <input type="checkbox">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="alarm-card">
+                <div>
+                    <h1>8:00 <span>AM</span></h1>
+                    <p>Sun Sat | Wake up</p>
+                </div>
+                <label class="switch">
+                    <input type="checkbox">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+        </section>
+
+        <!-- Stopwatch Screen -->
+        <section id="stopwatch-screen" class="screen">
+            <div class="clock-face">
+                <h1 id="stopwatch-display">00:00.00</h1>
+            </div>
+            <div class="controls">
+                <button class="btn-circle" id="sw-lap" onclick="lapStopwatch()">Lap</button>
+                <button class="btn-circle btn-primary" id="sw-start" onclick="toggleStopwatch()">
+                    <span class="material-icons-round">play_arrow</span>
+                </button>
+                <button class="btn-circle" id="sw-reset" onclick="resetStopwatch()">
+                    <span class="material-icons-round">refresh</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- Settings Screen (From your screenshot) -->
+        <section id="settings-screen" class="screen">
+            <div class="settings-header">
+                <button class="icon-btn" onclick="closeSettings()"><span class="material-icons-round">arrow_back</span></button>
+                <h2>Settings</h2>
+            </div>
+            
+            <p class="section-title">APPEARANCE</p>
+            <div class="settings-card">
+                <div class="settings-item">
+                    <div class="item-icon"><span class="material-icons-round">contrast</span></div>
+                    <div class="item-text">
+                        <h4>Theme</h4>
+                        <p>System</p>
+                    </div>
+                    <span class="badge">System</span>
+                </div>
+                <div class="settings-item">
+                    <div class="item-icon"><span class="material-icons-round">vibration</span></div>
+                    <div class="item-text">
+                        <h4>Haptic Feedback</h4>
+                        <p>Vibrate on interaction</p>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" id="haptic-toggle" checked>
+                        <span class="slider round"></span>
+                    </label>
+                </div>
+            </div>
+        </section>
+
+        <!-- Widgets Screen -->
+        <section id="widgets-screen" class="screen">
+            <p class="subtitle">Add widgets to home screen</p>
+            <div class="widget-grid">
+                <div class="widget-preview">Clock Widget 1</div>
+                <div class="widget-preview">Clock Widget 2</div>
+                <div class="widget-preview">Clock Widget 3</div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" id="bottom-nav">
+        <button class="nav-item active" onclick="switchTab('alarm', this)">
+            <span class="material-icons-round">access_alarm</span>
+        </button>
+        <button class="nav-item" onclick="switchTab('stopwatch', this)">
+            <span class="material-icons-round">timer</span>
+        </button>
+        <button class="nav-item" onclick="switchTab('widgets', this)">
+            <span class="material-icons-round">widgets</span>
+        </button>
+    </nav>
+
+    <!-- Floating Action Button (+) -->
+    <button class="fab" id="fab-btn" onclick="addNewItem()">
+        <span class="material-icons-round">add</span>
+    </button>
+
+    <script src="script.js"></script>
+</body>
+                          </html>
