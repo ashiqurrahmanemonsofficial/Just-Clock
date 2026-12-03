@@ -22,19 +22,255 @@ jobs:
 
       - run: npm ci
 
-      - name: www ফোল্ডার তৈরি
+      - name: www folder
         run: |
           rm -rf www
           mkdir www
           cp -r css js www/
           cp index.html manifest.json sw.js sw-notify.js widget.html digits.ttf www/
 
-      - name: android প্রজেক্ট অসম্পূর্ণ হলে নতুন করে তৈরি
+      - name: Create fresh android project
         run: |
-          if [ ! -f android/app/build.gradle ]; then
-            rm -rf android
-            npx cap add android
-          fi
+          rm -rf android
+          npx cap add android
+
+      - name: Add native widget code
+        run: |
+          PKG=android/app/src/main/java/com/emonscorporation/justclock
+          RES=android/app/src/main/res
+          mkdir -p $PKG $RES/layout $RES/drawable $RES/xml
+
+          cat > $PKG/MainActivity.java <<'EOF'
+          package com.emonscorporation.justclock;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(ClockWidgetPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+
+          cat > $PKG/ClockWidgetProvider.java <<'EOF'
+          package com.emonscorporation.justclock;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.widget.RemoteViews;
+
+          public class ClockWidgetProvider extends AppWidgetProvider {
+              static final String PREFS = "clock_widget";
+
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  for (int id : ids) update(c, m, id);
+              }
+
+              @Override
+              public void onDeleted(Context c, int[] ids) {
+                  SharedPreferences.Editor e = c.getSharedPreferences(PREFS, 0).edit();
+                  for (int id : ids) e.remove("tr_" + id);
+                  e.apply();
+              }
+
+              static void update(Context c, AppWidgetManager m, int id) {
+                  SharedPreferences p = c.getSharedPreferences(PREFS, 0);
+                  if (!p.contains("tr_" + id)) {
+                      p.edit().putBoolean("tr_" + id, p.getBoolean("pend_tr", false)).apply();
+                  }
+                  boolean tr = p.getBoolean("tr_" + id, false);
+                  boolean h12 = "12".equals(p.getString("fmt", "24"));
+                  String f = h12 ? "h:mm" : "HH:mm";
+
+                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_clock);
+                  v.setInt(R.id.root, "setBackgroundResource", tr ? 0 : R.drawable.widget_bg);
+                  v.setCharSequence(R.id.time, "setFormat12Hour", f);
+                  v.setCharSequence(R.id.time, "setFormat24Hour", f);
+                  v.setCharSequence(R.id.date, "setFormat12Hour", "EEE, d MMM");
+                  v.setCharSequence(R.id.date, "setFormat24Hour", "EEE, d MMM");
+
+                  Intent open = new Intent(c, MainActivity.class);
+                  PendingIntent pi = PendingIntent.getActivity(c, 0, open,
+                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                  v.setOnClickPendingIntent(R.id.root, pi);
+                  m.updateAppWidget(id, v);
+              }
+
+              static void refreshAll(Context c) {
+                  AppWidgetManager m = AppWidgetManager.getInstance(c);
+                  Class<?>[] list = { ClockWidgetProvider.class, ClockWidgetWide.class };
+                  for (Class<?> k : list) {
+                      for (int id : m.getAppWidgetIds(new ComponentName(c, k))) update(c, m, id);
+                  }
+              }
+          }
+          EOF
+
+          cat > $PKG/ClockWidgetWide.java <<'EOF'
+          package com.emonscorporation.justclock;
+
+          public class ClockWidgetWide extends ClockWidgetProvider {
+          }
+          EOF
+
+          cat > $PKG/ClockWidgetPlugin.java <<'EOF'
+          package com.emonscorporation.justclock;
+
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          @CapacitorPlugin(name = "ClockWidget")
+          public class ClockWidgetPlugin extends Plugin {
+
+              @PluginMethod
+              public void sync(PluginCall call) {
+                  Context c = getContext();
+                  String fmt = call.getString("fmt", "24");
+                  c.getSharedPreferences(ClockWidgetProvider.PREFS, 0).edit().putString("fmt", fmt).apply();
+                  ClockWidgetProvider.refreshAll(c);
+                  call.resolve();
+              }
+
+              @PluginMethod
+              public void pin(PluginCall call) {
+                  Context c = getContext();
+                  boolean tr = Boolean.TRUE.equals(call.getBoolean("transparent", false));
+                  boolean wide = Boolean.TRUE.equals(call.getBoolean("wide", false));
+                  String fmt = call.getString("fmt", "24");
+                  SharedPreferences.Editor e = c.getSharedPreferences(ClockWidgetProvider.PREFS, 0).edit();
+                  e.putBoolean("pend_tr", tr);
+                  e.putString("fmt", fmt);
+                  e.apply();
+
+                  JSObject r = new JSObject();
+                  AppWidgetManager m = AppWidgetManager.getInstance(c);
+                  boolean ok = false;
+                  if (Build.VERSION.SDK_INT >= 26 && m.isRequestPinAppWidgetSupported()) {
+                      ComponentName cn = new ComponentName(c, wide ? ClockWidgetWide.class : ClockWidgetProvider.class);
+                      ok = m.requestPinAppWidget(cn, null, null);
+                  }
+                  r.put("requested", ok);
+                  call.resolve(r);
+              }
+          }
+          EOF
+
+          cat > $RES/layout/widget_clock.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:gravity="center"
+              android:orientation="vertical"
+              android:padding="12dp">
+
+              <TextClock
+                  android:id="@+id/time"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"
+                  android:autoSizeMaxTextSize="90sp"
+                  android:autoSizeMinTextSize="20sp"
+                  android:autoSizeTextType="uniform"
+                  android:format12Hour="h:mm"
+                  android:format24Hour="HH:mm"
+                  android:gravity="center"
+                  android:maxLines="1"
+                  android:shadowColor="#66000000"
+                  android:shadowDx="0"
+                  android:shadowDy="1"
+                  android:shadowRadius="6"
+                  android:textColor="#FFFFFF" />
+
+              <TextClock
+                  android:id="@+id/date"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:format12Hour="EEE, d MMM"
+                  android:format24Hour="EEE, d MMM"
+                  android:gravity="center"
+                  android:shadowColor="#66000000"
+                  android:shadowDx="0"
+                  android:shadowDy="1"
+                  android:shadowRadius="6"
+                  android:textColor="#CCFFFFFF"
+                  android:textSize="15sp" />
+          </LinearLayout>
+          EOF
+
+          cat > $RES/drawable/widget_bg.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#E61C1D24" />
+              <corners android:radius="26dp" />
+          </shape>
+          EOF
+
+          cat > $RES/xml/clock_widget_info.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_clock"
+              android:minWidth="110dp"
+              android:minHeight="110dp"
+              android:targetCellWidth="2"
+              android:targetCellHeight="2"
+              android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="0"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          cat > $RES/xml/clock_widget_wide_info.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_clock"
+              android:minWidth="250dp"
+              android:minHeight="110dp"
+              android:targetCellWidth="4"
+              android:targetCellHeight="2"
+              android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="0"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          if 'ClockWidgetProvider' not in s:
+              r = '''
+              <receiver android:name=".ClockWidgetProvider" android:exported="true" android:label="Clock">
+                  <intent-filter>
+                      <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                  </intent-filter>
+                  <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget_info" />
+              </receiver>
+              <receiver android:name=".ClockWidgetWide" android:exported="true" android:label="Clock (wide)">
+                  <intent-filter>
+                      <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                  </intent-filter>
+                  <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget_wide_info" />
+              </receiver>
+          '''
+              s = s.replace('</application>', r + '    </application>')
+              open(p, 'w').write(s)
+          PY
 
       - run: npx cap sync android
 
