@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CLOCK APP - main.js (v6)
+   CLOCK APP - main.js (v1)
    index.html needs only:
      <script src="designs.js"></script>   (optional, for the Widgets tab)
      <script src="main.js"></script>
@@ -121,6 +121,11 @@ const ICON = {
    3. STYLES
    ========================================================================== */
 function injectStyles() {
+  // every style lives in this file: drop stylesheets an older index.html may still link
+  each(document.querySelectorAll('link[rel~="stylesheet"]'), function (n) { n.remove(); });
+  const old = document.getElementById('clockCss');
+  if (old) old.remove();
+
   if (!document.querySelector('meta[name="viewport"]')) {
     const m = document.createElement('meta');
     m.name = 'viewport';
@@ -218,12 +223,13 @@ body.light #tabs button.active{background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.
 .rb.main svg{width:32px;height:32px}
 
 /* ---- stopwatch ----
-   Page = simple column: [dial] [small time] [lap header].
-   The lap rows live in #laps, which is FIXED to the screen: its top is set by
-   fitLaps() (just under the lap header) and its bottom is 0, so the list always
-   reaches the very bottom of the screen and scrolls under the tab bar + buttons.
+   The page is a full-screen column (top:0 / bottom:0):
+     [dial or small time]  [lap header]  [lap list]
+   The lap list is the LAST flex child with flex:1 and min-height:0, so it always
+   stretches to the very bottom edge of the screen. It scrolls inside itself, and
+   the play buttons + tab bar float above it (content shows through their blur).
+   The bottom padding lets the last row scroll up above the buttons.
    Empty state: only the dial, centered above the buttons. */
-#p-stopwatch.active{display:flex;flex-direction:column}
 #p-stopwatch.empty{justify-content:center;padding-bottom:calc(185px + env(safe-area-inset-bottom,0px))}
 #p-stopwatch.empty .swmini{display:none}
 .swhero,.swmini{flex:none;display:grid;grid-template-rows:1fr;transition:grid-template-rows .42s cubic-bezier(.4,0,.2,1),opacity .35s ease,transform .42s cubic-bezier(.4,0,.2,1)}
@@ -250,23 +256,24 @@ body.light #dial{filter:drop-shadow(0 10px 16px rgba(20,30,60,.16))}
 #p-stopwatch .rb{width:58px;height:58px}
 #p-stopwatch .rb.main{width:72px;height:72px}
 
-/* lap list */
-#lapBox{display:none;flex:none}
-#lapBox.has{display:block}
-.lhead,.lrow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;column-gap:8px;padding:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.lhead>span:nth-child(1),.lrow>span:nth-child(1){text-align:left}
-.lhead>span:nth-child(2),.lrow>span:nth-child(2){text-align:center}
-.lhead>span:nth-child(3),.lrow>span:nth-child(3){text-align:right}
-.lhead{height:42px;font-size:14px;letter-spacing:.02em;border-bottom:1px solid var(--line);cursor:pointer;color:rgba(var(--ink),.55)}
-#laps{position:fixed;left:12px;right:12px;bottom:0;top:0;z-index:1;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;padding-bottom:calc(200px + env(safe-area-inset-bottom,0px))}
-.lrow{padding-top:14px;padding-bottom:14px;font-size:clamp(16px,4.8vw,20px)}
-.lrow+.lrow{border-top:1px solid var(--line)}
-.lrow>span:nth-child(1){opacity:.5}
-.lrow>span:nth-child(3){opacity:.75}
-.lrow.new{animation:lin .3s ease both}
+/* lap pane = header (fixed height) + list (takes ALL remaining height to the screen bottom) */
+#lpPane{flex:1 1 0;min-height:0;display:none;flex-direction:column}
+#p-stopwatch:not(.empty) #lpPane{display:flex}
+.lph,.lpr{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;column-gap:8px;padding:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.lph>span:nth-child(1),.lpr>span:nth-child(1){text-align:left}
+.lph>span:nth-child(2),.lpr>span:nth-child(2){text-align:center}
+.lph>span:nth-child(3),.lpr>span:nth-child(3){text-align:right}
+.lph{flex:none;height:42px;font-size:14px;letter-spacing:.02em;border-bottom:1px solid var(--line);cursor:pointer;color:rgba(var(--ink),.55)}
+#lpList{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  padding-bottom:calc(200px + env(safe-area-inset-bottom,0px))}
+.lpr{padding-top:14px;padding-bottom:14px;font-size:clamp(16px,4.8vw,20px)}
+.lpr+.lpr{border-top:1px solid var(--line)}
+.lpr>span:nth-child(1){opacity:.5}
+.lpr>span:nth-child(3){opacity:.75}
+.lpr.new{animation:lin .3s ease both}
 @keyframes lin{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
-.lrow.fast>span:nth-child(-n+2){color:#ff6b61}
-.lrow.slow>span:nth-child(-n+2){color:#5b8ff0}
+.lpr.fast>span:nth-child(-n+2){color:#ff6b61}
+.lpr.slow>span:nth-child(-n+2){color:#5b8ff0}
 
 /* ---- timer ---- */
 .tmtype{display:flex;gap:8px;align-items:center;margin:10px 4px 0}
@@ -418,7 +425,7 @@ body.light .seg::before{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
 #wgFull .wgt{width:min(96vw,96vh);cursor:default}
 #wgFull .wgt.w2{width:96vw}
 
-@media (prefers-reduced-motion:reduce){#sheet.open,#sheet.open.closing,#sheet.stag>*,.pg.active,.acard,.lrow,#alert .ico{animation:none}.swhero,.swmini,#fab,#menu{transition:none}}
+@media (prefers-reduced-motion:reduce){#sheet.open,#sheet.open.closing,#sheet.stag>*,.pg.active,.acard,.lpr,#alert .ico{animation:none}.swhero,.swmini,#fab,#menu{transition:none}}
 `;
   const st = document.createElement('style');
   st.id = 'clockCss';
@@ -1212,10 +1219,11 @@ function checkAlarms() {
      - outer ring: seconds arc + ticks + numbers (every 5 s)
      - middle: digital time and the current lap
      - lower half: small 30-minute dial
-   Controls float at the bottom. The lap list is fixed to the screen: it starts
-   right under the lap header and runs to the very bottom, under the tab bar
-   and buttons. Swipe up: the dial folds into a small digital time so more laps
-   fit. Swipe down / tap the small time / tap the lap header: back.
+   Page layout: dial (or small time) on top, lap header, then the lap list which
+   fills ALL the remaining height down to the bottom edge of the screen. The play
+   buttons and tab bar float above it. Swipe up: the dial folds into a small
+   digital time so more laps fit. Swipe down / tap the small time / tap the lap
+   header: back.
    ========================================================================== */
 function swMs() { return sw.elapsed + (sw.running ? Date.now() - sw.start : 0); }
 
@@ -1299,41 +1307,22 @@ function renderSw() {
   $('swMinHand').setAttribute('transform', 'rotate(' + ((ms % 1800000) / 1800000 * 360).toFixed(2) + ' 150 ' + SUB_CY + ')');
 }
 
-// The lap list is position:fixed with bottom:0. Only its top edge is measured:
-// it sits exactly under the lap header. So the list always reaches the screen bottom.
-function fitLaps() {
-  const box = $('laps');
-  const head = $('lapHead');
-  if (!box || !head || !head.getClientRects().length) return;
-  box.style.top = Math.max(0, Math.round(head.getBoundingClientRect().bottom)) + 'px';
-}
-// follows the dial fold / unfold animation frame by frame
-function fitLapsAnim() {
-  const t0 = Date.now();
-  (function step() {
-    fitLaps();
-    if (Date.now() - t0 < 700) requestAnimationFrame(step);
-  })();
-}
-
 function setCompact(on) {
   if (on === swCompact || (on && !sw.laps.length)) return;
   swCompact = on;
   $('p-stopwatch').classList.toggle('compact', on);
-  if (!on) $('laps').scrollTop = 0;
-  fitLapsAnim();
+  if (!on) $('lpList').scrollTop = 0;
   haptic(8);
 }
 
 // Lap | Lap time | Total. Newest on top. Shortest = red, longest = blue (2+ laps).
 function renderLaps(fresh) {
-  const box = $('laps');
+  const list = $('lpList');
   const page = $('p-stopwatch');
   const n = sw.laps.length;
-  $('lapBox').classList.toggle('has', n > 0);
   page.classList.toggle('empty', n === 0);
   if (!n) {
-    box.innerHTML = '';
+    list.innerHTML = '';
     swCompact = false;
     page.classList.remove('compact');
     return;
@@ -1347,46 +1336,42 @@ function renderLaps(fresh) {
   let html = '';
   for (let i = n - 1; i >= 0; i--) {
     const cls = (n > 1 ? (i === lo ? ' fast' : (i === hi ? ' slow' : '')) : '') + (fresh && i === n - 1 ? ' new' : '');
-    html += '<div class="lrow' + cls + '"><span>' + pad(i + 1) + '</span><span>+' + fmtFull(split[i]) + '</span><span>' + fmtFull(sw.laps[i]) + '</span></div>';
+    html += '<div class="lpr' + cls + '"><span>' + pad(i + 1) + '</span><span>+' + fmtFull(split[i]) + '</span><span>' + fmtFull(sw.laps[i]) + '</span></div>';
   }
-  box.innerHTML = html;
-  box.scrollTop = 0;
-  fitLaps();
+  list.innerHTML = html;
+  list.scrollTop = 0;
 }
 
 function lapNow() {
   if (swMs() <= 0) return;
   sw.laps.push(swMs());
   renderLaps(true); renderSw();
-  fitLapsAnim();
   haptic(10);
   if (globalSet.swTone !== 'off' && !ringOn) playTone(globalSet.swTone, false);
 }
 
 function initStopwatchGestures() {
-  const v = $('p-stopwatch');
-  const laps = $('laps');
-  let y0 = 0, inLaps = false;
+  const page = $('p-stopwatch');
+  const list = $('lpList');
+  let y0 = 0, inList = false;
 
-  function down(e) { y0 = e.touches[0].clientY; inLaps = !!hit(e, '#laps'); }
-  function move(e) {
+  page.addEventListener('touchstart', function (e) {
+    y0 = e.touches[0].clientY;
+    inList = !!hit(e, '#lpList');
+  }, { passive: true });
+  page.addEventListener('touchmove', function (e) {
     const dy = e.touches[0].clientY - y0;
     if (dy < -28) { setCompact(true); y0 = e.touches[0].clientY; }
     // swipe down: outside the lap list it always works, inside the list only at the very top
-    else if (dy > 28 && (!inLaps || laps.scrollTop <= 0)) { setCompact(false); y0 = e.touches[0].clientY; }
-  }
-  // the lap list is a separate fixed box, so it needs its own listeners
-  [v, laps].forEach(function (el) {
-    el.addEventListener('touchstart', down, { passive: true });
-    el.addEventListener('touchmove', move, { passive: true });
-    el.addEventListener('wheel', function (e) {
-      if (e.deltaY > 12) setCompact(true);
-      else if (e.deltaY < -12 && laps.scrollTop <= 0) setCompact(false);
-    }, { passive: true });
-  });
+    else if (dy > 28 && (!inList || list.scrollTop <= 0)) { setCompact(false); y0 = e.touches[0].clientY; }
+  }, { passive: true });
+  page.addEventListener('wheel', function (e) {
+    if (e.deltaY > 12) setCompact(true);
+    else if (e.deltaY < -12 && list.scrollTop <= 0) setCompact(false);
+  }, { passive: true });
 
   $('swMiniBox').onclick = function () { setCompact(false); };
-  $('lapHead').onclick = function () { setCompact(!swCompact); };
+  $('lpHead').onclick = function () { setCompact(!swCompact); };
   $('dialWrap').onclick = function () { setCompact(true); };
 }
 
@@ -2272,11 +2257,11 @@ function buildUI() {
     '<div id="presetBox"><div class="slh"><span>Frequently used timers</span><button type="button" id="tmAdd">Add</button></div><div id="presetList"></div></div></div>' +
     '<div class="ctrl"><button class="rb" id="tmReset" aria-label="Cancel">' + ICON.reset + '</button><button class="rb main" id="tmGo" aria-label="Start"></button></div></section>' +
 
-    /* Stopwatch */
+    /* Stopwatch: [dial] [small time] [lap header + lap list (fills the rest, down to the screen bottom)] [buttons] */
     '<section class="pg empty" id="p-stopwatch">' +
     '<div class="swhero"><div><div class="dialwrap" id="dialWrap">' + dial + '</div></div></div>' +
     '<div class="swmini"><div><div class="swminiin" id="swMiniBox"><div id="swMini" class="swd"></div><div id="swLapNow"></div></div></div></div>' +
-    '<div id="lapBox"><div class="lhead" id="lapHead"><span>Lap</span><span>Lap time</span><span>Total</span></div><div id="laps"></div></div>' +
+    '<div id="lpPane"><div class="lph" id="lpHead"><span>Lap</span><span>Lap time</span><span>Total</span></div><div id="lpList"></div></div>' +
     '<div class="ctrl"><button class="rb" id="swLap" aria-label="Lap">' + ICON.lap + '</button><button class="rb main" id="swGo" aria-label="Start"></button>' +
     '<button class="rb" id="swReset" aria-label="Reset">' + ICON.reset + '</button></div></section>' +
 
@@ -2322,7 +2307,6 @@ function showTab(name) {
   closeSheet();
   if (name === 'timer') setTimeout(syncWheels, 50);
   if (name === 'widgets') setTimeout(paintAll, 30);
-  if (name === 'stopwatch') fitLapsAnim();
 }
 
 // swipe left / right anywhere to go to the next / previous tab
@@ -2381,7 +2365,6 @@ function bindEvents() {
   };
   initStopwatchGestures();
   initTabSwipe();
-  window.addEventListener('resize', fitLaps);
 
   // timer
   $('tmGo').onclick = timerGo;
