@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CLOCK APP - main.js (v4)
+   CLOCK APP - main.js (v5)
    index.html needs only:
      <script src="designs.js"></script>   (optional, for the Widgets tab)
      <script src="main.js"></script>
@@ -20,7 +20,8 @@ const PRE_MS = 15 * 60 * 1000;
 const TABS = ['alarm', 'timer', 'stopwatch', 'widgets'];
 const AW_H = 46;                          // alarm wheel row height
 const TW_H = 76;                          // timer wheel row height
-const RING_LEN = 578;                     // 2 * pi * 92
+const RING_LEN = 578;                     // 2 * pi * 92 (timer ring)
+const ARC_LEN = 899;                      // 2 * pi * 143 (stopwatch seconds arc)
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const RING_MIN = [1, 2, 3, 5, 10, 15, 30];
@@ -150,7 +151,7 @@ button{cursor:pointer}
 ::-webkit-scrollbar{display:none}
 
 /* ---- pages: full height, content runs under the floating bar ---- */
-.pg{position:fixed;inset:0;display:none;flex-direction:column;padding:0 12px}
+.pg{position:fixed;top:0;left:0;right:0;bottom:0;display:none;flex-direction:column;padding:0 12px}
 .pg.active{display:flex;animation:pin .28s ease both}
 .pg.active.fromR{animation-name:pinR}
 .pg.active.fromL{animation-name:pinL}
@@ -216,20 +217,29 @@ body.light #tabs button.active{background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.
 .rb.main{width:82px;height:82px;border:0;background:var(--accent);color:#fff;box-shadow:0 8px 26px rgba(77,141,247,.42)}
 .rb.main svg{width:32px;height:32px}
 
-/* ---- stopwatch ---- */
-#p-stopwatch.empty{justify-content:center;padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
-.swhero,.swmini{flex:none;display:grid;grid-template-rows:1fr;transition:grid-template-rows .42s cubic-bezier(.4,0,.2,1),opacity .35s ease,transform .42s cubic-bezier(.4,0,.2,1)}
+/* ---- stopwatch ----
+   The page is a grid: [dial] [small time] [laps]. The lap row takes ALL the
+   space that is left (minmax(0,1fr)), so the list runs down to the buttons.
+   Empty state: only the dial, centered above the buttons. */
+#p-stopwatch.active{display:grid;grid-template-rows:auto auto minmax(0,1fr);align-content:stretch}
+#p-stopwatch.empty{grid-template-rows:minmax(0,1fr);padding-bottom:calc(185px + env(safe-area-inset-bottom,0px))}
+#p-stopwatch.empty .swhero{align-self:center}
+#p-stopwatch.empty .swmini{display:none}
+.swhero,.swmini{display:grid;grid-template-rows:1fr;transition:grid-template-rows .42s cubic-bezier(.4,0,.2,1),opacity .35s ease,transform .42s cubic-bezier(.4,0,.2,1)}
 .swhero>div,.swmini>div{min-height:0;overflow:hidden}
 .swmini{grid-template-rows:0fr;opacity:0;transform:translateY(-12px)}
 #p-stopwatch.compact .swhero{grid-template-rows:0fr;opacity:0;transform:scale(.92) translateY(-24px);pointer-events:none}
 #p-stopwatch.compact .swmini{grid-template-rows:1fr;opacity:1;transform:none}
-.dialwrap{position:relative;width:min(82vw,38vh,340px);margin:calc(30px + env(safe-area-inset-top,0px)) auto 18px;aspect-ratio:1/1;cursor:pointer}
-.dialwrap svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-#dial{filter:drop-shadow(0 16px 20px rgba(0,0,0,.5))}
-body.light #dial{filter:drop-shadow(0 16px 22px rgba(20,30,60,.16))}
+.dialwrap{position:relative;width:min(74vw,34vh,320px);margin:calc(26px + env(safe-area-inset-top,0px)) auto 30px;aspect-ratio:1/1;cursor:pointer}
+#p-stopwatch.empty .dialwrap{width:min(88vw,50vh,400px);margin:20px auto 30px}
+.dialwrap svg{position:absolute;top:0;left:0;width:100%;height:100%;overflow:visible}
+#dial{filter:drop-shadow(0 10px 14px rgba(0,0,0,.45))}
+body.light #dial{filter:drop-shadow(0 10px 16px rgba(20,30,60,.16))}
 .dface{fill:url(#dfg);stroke:var(--faceline);stroke-width:1}
-#swHand{filter:drop-shadow(0 0 3px rgba(77,141,247,.55))}
-#swBig{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+#dialArc{filter:drop-shadow(0 0 3px rgba(77,141,247,.55))}
+#swHand circle{filter:drop-shadow(0 0 3px rgba(77,141,247,.7))}
+#swBig,#swLapTxt{font-variant-numeric:tabular-nums}
+#swBig{letter-spacing:-.01em}
 .swd{font-variant-numeric:tabular-nums}
 .swd b{color:var(--accent);font-weight:inherit}
 .swminiin{padding:calc(12px + env(safe-area-inset-top,0px)) 56px 6px;text-align:center;cursor:pointer}
@@ -238,16 +248,21 @@ body.light #dial{filter:drop-shadow(0 16px 22px rgba(20,30,60,.16))}
 #p-stopwatch .ctrl{gap:28px}
 #p-stopwatch .rb{width:58px;height:58px}
 #p-stopwatch .rb.main{width:72px;height:72px}
-#lapBox{flex:1;min-height:0;display:none;flex-direction:column}
-#lapBox.has{display:flex}
+
+/* lap list: header fixed on top, rows scroll underneath the floating buttons */
+#lapBox{display:none;position:relative;min-height:0}
+#lapBox.has{display:block}
 .lhead,.lrow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;column-gap:8px;padding:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .lhead>span:nth-child(1),.lrow>span:nth-child(1){text-align:left}
 .lhead>span:nth-child(2),.lrow>span:nth-child(2){text-align:center}
 .lhead>span:nth-child(3),.lrow>span:nth-child(3){text-align:right}
-.lhead{flex:none;padding-top:8px;padding-bottom:10px;font-size:15px;opacity:.55;border-bottom:1px solid var(--line);cursor:pointer}
-#laps{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;padding-bottom:calc(190px + env(safe-area-inset-bottom,0px))}
+.lhead{position:absolute;top:0;left:0;right:0;height:42px;font-size:14px;letter-spacing:.02em;border-bottom:1px solid var(--line);cursor:pointer;color:rgba(var(--ink),.55)}
+#laps{position:absolute;top:42px;left:0;right:0;bottom:0;overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain;padding-bottom:calc(180px + env(safe-area-inset-bottom,0px));
+  -webkit-mask-image:linear-gradient(transparent 0,#000 12px);mask-image:linear-gradient(transparent 0,#000 12px)}
 .lrow{padding-top:14px;padding-bottom:14px;font-size:clamp(16px,4.8vw,20px)}
 .lrow+.lrow{border-top:1px solid var(--line)}
+.lrow>span:nth-child(1){opacity:.5}
+.lrow>span:nth-child(3){opacity:.75}
 .lrow.new{animation:lin .3s ease both}
 @keyframes lin{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
 .lrow.fast>span:nth-child(-n+2){color:#ff6b61}
@@ -259,7 +274,7 @@ body.light #dial{filter:drop-shadow(0 16px 22px rgba(20,30,60,.16))}
 .tmtype input::placeholder{color:inherit;opacity:.4}
 .tmtype button{padding:13px 20px;border:0;border-radius:16px;background:var(--surf2);color:inherit;font-size:16px}
 #tmRun{position:relative;width:min(72vw,300px);margin:6px auto 0;aspect-ratio:1/1;display:none;align-items:center;justify-content:center;container-type:inline-size}
-#tmRun svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+#tmRun svg{position:absolute;top:0;left:0;width:100%;height:100%;transform:rotate(-90deg)}
 #tmRing{transition:stroke-dashoffset .25s linear;filter:drop-shadow(0 0 6px rgba(77,141,247,.55))}
 #tmTime{position:relative;font-size:21cqw;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .slh{display:flex;align-items:center;justify-content:space-between;margin:26px 14px 12px;font-size:16px}
@@ -289,7 +304,7 @@ body.light #dial{filter:drop-shadow(0 16px 22px rgba(20,30,60,.16))}
 .tw .awsep{font-size:48px;padding-bottom:6px}
 
 /* ---- ringing screen ---- */
-#alert{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:24px;text-align:center;
+#alert{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:24px;text-align:center;
   background:rgba(0,0,0,.93);color:#fff;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
 #alert.open{display:flex;animation:pin .3s ease both}
 #alert .ico{width:84px;height:84px;color:var(--accent);animation:shake 1s ease-in-out infinite}
@@ -303,7 +318,7 @@ body.light #dial{filter:drop-shadow(0 16px 22px rgba(20,30,60,.16))}
 #ringStop.holding{transform:scale(.94);opacity:.75}
 
 /* ---- popup sheet ---- */
-#scrim{position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.35);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;pointer-events:none;transition:opacity .25s ease}
+#scrim{position:fixed;top:0;left:0;right:0;bottom:0;z-index:55;background:rgba(0,0,0,.35);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;pointer-events:none;transition:opacity .25s ease}
 #scrim.open{opacity:1;pointer-events:auto}
 #sheet{position:fixed;left:0;right:0;top:0;bottom:0;margin:auto;z-index:60;display:none;width:min(92vw,380px);height:fit-content;max-height:86vh;max-height:86dvh;overflow-y:auto;
   padding:18px 16px 16px;border-radius:30px;background:var(--pop);-webkit-backdrop-filter:blur(28px) saturate(1.5);backdrop-filter:blur(28px) saturate(1.5);
@@ -398,7 +413,7 @@ body.light .seg::before{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
 .wcg i{font-style:normal;opacity:.55;padding-bottom:1cqmin}
 .wcg span{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center}
 #sheet .wgt{width:100%;cursor:default}
-#wgFull{position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;background:#000}
+#wgFull{position:fixed;top:0;left:0;right:0;bottom:0;z-index:90;display:none;align-items:center;justify-content:center;background:#000}
 #wgFull.open{display:flex}
 #wgFull .wgt{width:min(96vw,96vh);cursor:default}
 #wgFull .wgt.w2{width:96vw}
@@ -1193,9 +1208,15 @@ function checkAlarms() {
 
 /* ==========================================================================
    7. STOPWATCH
-   Analog dial with the digital time inside it. Controls float at the bottom,
-   laps scroll under them. Swipe up: the dial folds into a small digital time
-   so more laps fit. Swipe down / tap the small time / tap the lap header: back.
+   Analog dial. Layout inside the face (300 x 300 units):
+     - outer ring: seconds arc + ticks + numbers (every 5 s)
+     - middle: digital time and the current lap
+     - lower half: small 30-minute dial
+   Nothing overlaps: numbers sit on radius 103, the digital time stays inside
+   radius ~88, the small dial sits below the time.
+   Controls float at the bottom, laps scroll under them. Swipe up: the dial
+   folds into a small digital time so more laps fit. Swipe down / tap the small
+   time / tap the lap header: back.
    ========================================================================== */
 function swMs() { return sw.elapsed + (sw.running ? Date.now() - sw.start : 0); }
 
@@ -1205,37 +1226,36 @@ function fmtFull(ms) {
   return (h ? pad(h) + ':' : '') + pad(Math.floor(t / 6000) % 60) + ':' + pad(Math.floor(t / 100) % 60) + '.' + pad(t % 100);
 }
 
-// analog face: 60 ticks, numbers 5..60, small 30-minute dial in the lower half
-const SUB_CY = 204;
+const SUB_CY = 200;                       // centre of the small 30-minute dial
+const SUB_R = 36;                         // its radius
 function buildDial() {
   const g = $('dialTicks');
   if (!g) return;
   let s = '';
   for (let i = 0; i < 60; i++) {
     const big = i % 5 === 0;
-    s += '<line x1="150" y1="' + (big ? 11 : 14) + '" x2="150" y2="' + (big ? 31 : 22) + '" stroke="currentColor" stroke-opacity="' + (big ? 1 : .22) +
-      '" stroke-width="' + (big ? 3.4 : 2.4) + '" stroke-linecap="round" transform="rotate(' + (i * 6) + ' 150 150)"/>';
+    s += '<line x1="150" y1="15" x2="150" y2="' + (big ? 29 : 22) + '" stroke="currentColor" stroke-opacity="' + (big ? .9 : .25) +
+      '" stroke-width="' + (big ? 3 : 1.8) + '" stroke-linecap="round" transform="rotate(' + (i * 6) + ' 150 150)"/>';
   }
   for (let k = 1; k <= 12; k++) {
     const a = k * 30 * Math.PI / 180;
-    s += '<text x="' + (150 + 101 * Math.sin(a)).toFixed(1) + '" y="' + (150 - 101 * Math.cos(a) + 7).toFixed(1) +
-      '" text-anchor="middle" font-size="21" font-weight="400" fill="currentColor">' + (k === 12 ? 60 : k * 5) + '</text>';
+    s += '<text x="' + (150 + 103 * Math.sin(a)).toFixed(1) + '" y="' + (150 - 103 * Math.cos(a) + 5.2).toFixed(1) +
+      '" text-anchor="middle" font-size="15" font-weight="500" fill="currentColor" fill-opacity=".85">' + (k === 12 ? 60 : k * 5) + '</text>';
   }
   g.innerHTML = s;
 
-  const sub = $('dialSub');
-  const cx = 150, cy = SUB_CY, r = 40;
-  let u = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width="1"/>';
+  const cx = 150, cy = SUB_CY, r = SUB_R;
+  let u = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="currentColor" stroke-opacity=".28" stroke-width="1"/>';
   for (let i = 0; i < 60; i++) {
-    u += '<line x1="' + cx + '" y1="' + (cy - r + 1.5) + '" x2="' + cx + '" y2="' + (cy - r + (i % 5 === 0 ? 6.5 : 4)) + '" stroke="currentColor" stroke-opacity="' + (i % 5 === 0 ? .75 : .35) +
+    u += '<line x1="' + cx + '" y1="' + (cy - r + 1.5) + '" x2="' + cx + '" y2="' + (cy - r + (i % 5 === 0 ? 5.5 : 3.5)) + '" stroke="currentColor" stroke-opacity="' + (i % 5 === 0 ? .75 : .35) +
       '" stroke-width="1" transform="rotate(' + (i * 6) + ' ' + cx + ' ' + cy + ')"/>';
   }
   [[30, 0], [5, 60], [10, 120], [15, 180], [20, 240], [25, 300]].forEach(function (p) {
     const a = p[1] * Math.PI / 180;
-    u += '<text x="' + (cx + 26 * Math.sin(a)).toFixed(1) + '" y="' + (cy - 26 * Math.cos(a) + 3.2).toFixed(1) +
-      '" text-anchor="middle" font-size="9" font-weight="400" fill="currentColor">' + p[0] + '</text>';
+    u += '<text x="' + (cx + 22 * Math.sin(a)).toFixed(1) + '" y="' + (cy - 22 * Math.cos(a) + 3).toFixed(1) +
+      '" text-anchor="middle" font-size="8.5" font-weight="500" fill="currentColor" fill-opacity=".8">' + p[0] + '</text>';
   });
-  sub.innerHTML = u;
+  $('dialSub').innerHTML = u;
 }
 
 function setGoIcon(id, running) {
@@ -1258,14 +1278,25 @@ function renderSw() {
     const a = s.slice(0, i), b = s.slice(i);
     const big = $('swBig');
     big.innerHTML = '<tspan>' + a + '</tspan><tspan style="fill:var(--accent)">' + b + '</tspan>';
-    big.setAttribute('font-size', s.length > 8 ? 27 : 36);
+    big.setAttribute('font-size', s.length > 8 ? 25 : 31);
     $('swMini').innerHTML = '<span>' + a + '</span><b>' + b + '</b>';
   }
-  const lapMs = ms - (sw.laps.length ? sw.laps[sw.laps.length - 1] : 0);
-  const lt = fmtFull(lapMs);
-  if (lt !== lastLapTxt) { lastLapTxt = lt; $('swLapNow').textContent = lt; }
+  const n = sw.laps.length;
+  const lt = fmtFull(ms - (n ? sw.laps[n - 1] : 0));
+  const key = n + '|' + lt;
+  if (key !== lastLapTxt) {
+    lastLapTxt = key;
+    $('swLapNow').textContent = lt;
+    $('swLapTxt').textContent = n ? 'Lap ' + pad(n + 1) + '  ' + lt : '';
+  }
   setGoIcon('swGo', sw.running);
-  $('swHand').setAttribute('transform', 'rotate(' + ((ms % 60000) / 60000 * 360).toFixed(2) + ' 150 150)');
+
+  // seconds: blue arc grows around the ring and a dot marks the current second
+  const frac = (ms % 60000) / 60000;
+  const arc = $('dialArc');
+  arc.style.strokeDashoffset = (ARC_LEN * (1 - frac)).toFixed(1);
+  arc.style.opacity = ms > 0 ? 1 : 0;
+  $('swHand').setAttribute('transform', 'rotate(' + (frac * 360).toFixed(2) + ' 150 150)');
   $('swMinHand').setAttribute('transform', 'rotate(' + ((ms % 1800000) / 1800000 * 360).toFixed(2) + ' 150 ' + SUB_CY + ')');
 }
 
@@ -2193,16 +2224,18 @@ function buildUI() {
   const ring = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" stroke-opacity=".14" stroke-width="8"/>' +
     '<circle id="tmRing" cx="100" cy="100" r="92" fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round" stroke-dasharray="' + RING_LEN + '" stroke-dashoffset="0"/></svg>';
 
-  // stopwatch dial: face, ticks, numbers, sub dial, digital time, small hand, blue hand
+  // stopwatch dial: face, seconds arc, ticks + numbers, small dial, digital time, lap, small hand, seconds dot
   const dial = '<svg id="dial" viewBox="0 0 300 300"><defs><radialGradient id="dfg" cx="50%" cy="28%" r="80%">' +
     '<stop offset="0" style="stop-color:var(--face1)"/><stop offset="1" style="stop-color:var(--face2)"/></radialGradient></defs>' +
     '<circle class="dface" cx="150" cy="150" r="148"/>' +
+    '<circle id="dialArc" cx="150" cy="150" r="143" fill="none" stroke-width="3" stroke-linecap="round" stroke-dasharray="' + ARC_LEN + '" stroke-dashoffset="' + ARC_LEN +
+    '" transform="rotate(-90 150 150)" style="stroke:var(--accent);opacity:0"/>' +
     '<g id="dialTicks"></g><g id="dialSub"></g>' +
-    '<text id="swBig" x="150" y="105" text-anchor="middle" font-size="36" font-weight="700" fill="currentColor"></text>' +
-    '<g id="swMinHand"><line x1="150" y1="' + (SUB_CY + 9) + '" x2="150" y2="' + (SUB_CY - 36) + '" stroke="currentColor" stroke-opacity=".85" stroke-width="3" stroke-linecap="round"/>' +
-    '<circle cx="150" cy="' + SUB_CY + '" r="6" fill="currentColor" fill-opacity=".9"/><circle cx="150" cy="' + SUB_CY + '" r="1.8" style="fill:var(--face1)"/></g>' +
-    '<g id="swHand"><line x1="150" y1="168" x2="150" y2="32" style="stroke:var(--accent)" stroke-width="3.2" stroke-linecap="round"/>' +
-    '<circle cx="150" cy="150" r="9.5" style="fill:var(--accent)" stroke="rgba(255,255,255,.5)" stroke-width="3"/></g></svg>';
+    '<text id="swBig" x="150" y="122" text-anchor="middle" font-size="31" font-weight="700" fill="currentColor"></text>' +
+    '<text id="swLapTxt" x="150" y="144" text-anchor="middle" font-size="12" font-weight="500" fill="currentColor" fill-opacity=".5"></text>' +
+    '<g id="swMinHand"><line x1="150" y1="' + (SUB_CY + 8) + '" x2="150" y2="' + (SUB_CY - 29) + '" stroke="currentColor" stroke-opacity=".85" stroke-width="2.6" stroke-linecap="round"/>' +
+    '<circle cx="150" cy="' + SUB_CY + '" r="4.8" fill="currentColor" fill-opacity=".9"/><circle cx="150" cy="' + SUB_CY + '" r="1.5" style="fill:var(--face1)"/></g>' +
+    '<g id="swHand"><circle cx="150" cy="7" r="5.5" style="fill:var(--accent);stroke:var(--face1)" stroke-width="2.5"/></g></svg>';
 
   document.body.insertAdjacentHTML('afterbegin',
     /* Alarm */
