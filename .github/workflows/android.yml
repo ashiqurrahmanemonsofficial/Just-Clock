@@ -1,12 +1,8 @@
-name: Android APK Build
-
+name: Android Apk Build
 on:
   workflow_dispatch:
   push:
     branches: [main]
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   build:
@@ -16,37 +12,29 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 20
+          cache: npm
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
 
-      - name: Copy web files to www
+      - name: android প্রজেক্ট অসম্পূর্ণ হলে নতুন করে তৈরি
         run: |
-          rm -rf www
-          mkdir www
-          cp -r index.html css js widget.html manifest.json digits.ttf icon-192.png icon-512.png www/
+          if [ ! -f android/app/build.gradle ]; then
+            rm -rf android
+            npx cap add android
+          fi
 
-      - name: Sync Capacitor
-        run: npx cap sync android
+      - run: npx cap sync android
 
-      - name: Build debug APK
+      - run: chmod +x gradlew && ./gradlew assembleDebug
         working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
 
-      - name: Show APK files
-        run: find . -name "*.apk" -not -path "./node_modules/*"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: clock-app-debug
-          path: android/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+          name: app-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apkapk
