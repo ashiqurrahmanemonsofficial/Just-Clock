@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CLOCK APP - main.js (v2)
+   CLOCK APP - main.js (v3)
    index.html needs only:
      <script src="designs.js"></script>   (optional, for the Widgets tab)
      <script src="main.js"></script>
@@ -413,6 +413,7 @@ body.light .seg::before{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
 .wgt{position:relative;container-type:size;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;border-radius:26px;background:#1c1d24;color:#fff;overflow:hidden;cursor:pointer;transition:transform .14s ease}
 .wgt:active{transform:scale(.97)}
 .wgt.w2{grid-column:span 2;aspect-ratio:2/1}
+.wgt.tall{grid-column:span 2;aspect-ratio:5/4}
 .wgt svg{display:block;overflow:visible}
 .wcol{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%}
 .wrow{display:flex;align-items:center;justify-content:center}
@@ -423,7 +424,7 @@ body.light .seg::before{background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
 #wgFull{position:fixed;top:0;left:0;right:0;bottom:0;z-index:90;display:none;align-items:center;justify-content:center;background:#000}
 #wgFull.open{display:flex}
 #wgFull .wgt{width:min(96vw,96vh);cursor:default}
-#wgFull .wgt.w2{width:96vw}
+#wgFull .wgt.w2,#wgFull .wgt.tall{width:96vw}
 
 @media (prefers-reduced-motion:reduce){#sheet.open,#sheet.open.closing,#sheet.stag>*,.pg.active,.acard,.lpr,#alert .ico{animation:none}.swhero,.swmini,#fab,#menu{transition:none}}
 `;
@@ -1563,7 +1564,7 @@ function wgDesign(id) { return typeof WGM !== 'undefined' ? WGM[id] : null; }
 
 function wgtHtml(id) {
   const d = wgDesign(id);
-  return '<div class="wgt' + (d && d.w2 ? ' w2' : '') + '" data-wg="' + id + '"></div>';
+  return '<div class="wgt' + (d && d.w2 ? ' w2' : '') + (d && d.tall ? ' tall' : '') + '" data-wg="' + id + '"></div>';
 }
 
 // repaints every visible design tile only when its HTML really changed.
@@ -1577,6 +1578,24 @@ function paintAll(now) {
     try { s = d.h(now); } catch (err) { s = '<div class="wcol" style="font-size:14px;opacity:.6">Design error</div>'; }
     if (el._s !== s) { el._s = s; el.innerHTML = s; }
   });
+}
+
+// extra designs added here (designs.js stays untouched)
+function addExtraDesigns() {
+  if (typeof WG === 'undefined' || typeof WGM === 'undefined' || WGM.tall) return;
+  const d = {
+    id: 'tall', n: 'Tall clock', tall: 1,
+    h: function (n) {
+      const t = wh(n) + ':' + pad(n.getMinutes());
+      const date = wd(n, { month: 'short' }) + ' ' + n.getDate() + ' ' + wd(n, { weekday: 'short' });
+      return '<svg viewBox="0 0 125 100" preserveAspectRatio="none" style="position:absolute;top:0;left:0;width:100%;height:100%">' +
+        '<text x="62.5" y="10" text-anchor="middle" font-size="5.5" fill="#fff">' + date + '</text>' +
+        '<text x="12" y="94" font-size="62" fill="#fff" font-weight="300" textLength="101" lengthAdjust="spacingAndGlyphs" ' +
+        'font-family="\'Bebas Neue\',\'Oswald\',\'Arial Narrow\',sans-serif" transform="translate(0 94) scale(1 1.45) translate(0 -94)">' + t + '</text></svg>';
+    }
+  };
+  WG.push(d);
+  WGM.tall = d;
 }
 
 function initWidgetsTab() {
@@ -1602,16 +1621,16 @@ function openWidgetSheet(id, origin) {
   if (!d) return;
   const h = head(d.n) + '<div>' + wgtHtml(id) + '</div>' +
     (CW
-      ? sec('', toggleRow('wgTr', 'Transparent background', false, 'No card behind the widget, so your wallpaper shows through.')) +
+      ? sec('', toggleRow('wgTr', 'Transparent background', !!d.tall, 'No card behind the widget, so your wallpaper shows through.')) +
         '<div class="acts"><button class="bt pri" id="wgPhone">Add to phone home screen</button></div>'
       : '<div class="acts"><button class="bt pri" id="wgPhone">Phone home screen</button></div>') +
     '<div class="acts"><button class="bt" id="wgFs">Full screen</button><button class="bt" id="done">Close</button></div>';
   openSheet(h, 'widget', origin);
 
-  let tr = false;
+  let tr = !!d.tall;
   $('wgFs').onclick = function () { closeSheet(); openFull(id); };
   if (CW) {
-    bindToggle('wgTr', false, function (on) {
+    bindToggle('wgTr', !!d.tall, function (on) {
       tr = on;
       const t = sheet.querySelector('.wgt');
       if (t) t.style.background = on ? 'transparent' : '';
@@ -1624,6 +1643,7 @@ function openWidgetSheet(id, origin) {
 
   paintAll();
   setTimeout(paintAll, 60);
+  if (CW && tr) { const t0 = sheet.querySelector('.wgt'); if (t0) t0.style.background = 'transparent'; }
 }
 
 function openFull(id) {
@@ -1661,7 +1681,7 @@ function pinWidget(id, transparent) {
   lastWgSync = '';
   syncWidgetData();
   const d = wgDesign(id);
-  CW.pin({ type: id, transparent: !!transparent, wide: !!(d && d.w2), fmt: globalSet.wgFmt }).then(function (r) {
+  CW.pin({ type: id, transparent: !!transparent, wide: !!(d && d.w2), shape: d && d.tall ? 'tall' : (d && d.w2 ? 'wide' : 'square'), fmt: globalSet.wgFmt }).then(function (r) {
     toast(r && r.requested ? 'Confirm on the screen to place the widget' : WIDGET_HELP, { ms: 6000 });
   }).catch(function () { toast(WIDGET_HELP, { ms: 6000 }); });
 }
@@ -2421,6 +2441,7 @@ function initApp() {
   bindEvents();
   buildDial();
   buildTimerWheels();
+  addExtraDesigns();
   initWidgetsTab();
   renderAlarms();
   renderPresets();
