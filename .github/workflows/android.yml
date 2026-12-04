@@ -38,7 +38,7 @@ jobs:
         run: |
           PKG=android/app/src/main/java/com/emonscorporation/justclock
           RES=android/app/src/main/res
-          mkdir -p $PKG $RES/layout $RES/drawable $RES/xml
+          mkdir -p $PKG $RES/layout $RES/xml
 
           cat > $PKG/MainActivity.java <<'EOF'
           package com.emonscorporation.justclock;
@@ -55,9 +55,24 @@ jobs:
           }
           EOF
 
+          cat > $PKG/ClockWidgetWide.java <<'EOF'
+          package com.emonscorporation.justclock;
+
+          public class ClockWidgetWide extends ClockWidgetProvider {
+          }
+          EOF
+
+          cat > $PKG/ClockWidgetTall.java <<'EOF'
+          package com.emonscorporation.justclock;
+
+          public class ClockWidgetTall extends ClockWidgetProvider {
+          }
+          EOF
+
           cat > $PKG/ClockWidgetProvider.java <<'EOF'
           package com.emonscorporation.justclock;
 
+          import android.app.AlarmManager;
           import android.app.PendingIntent;
           import android.appwidget.AppWidgetManager;
           import android.appwidget.AppWidgetProvider;
@@ -65,60 +80,152 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
+          import android.os.Build;
+          import android.os.Bundle;
           import android.widget.RemoteViews;
+          import java.util.Calendar;
 
           public class ClockWidgetProvider extends AppWidgetProvider {
               static final String PREFS = "clock_widget";
+              static final String TICK = "com.emonscorporation.justclock.TICK";
+
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  String a = i.getAction();
+                  if (TICK.equals(a) || Intent.ACTION_TIME_CHANGED.equals(a) || Intent.ACTION_TIMEZONE_CHANGED.equals(a)) {
+                      refreshAll(c);
+                      return;
+                  }
+                  super.onReceive(c, i);
+              }
 
               @Override
               public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
                   for (int id : ids) update(c, m, id);
+                  schedule(c);
+              }
+
+              @Override
+              public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle o) {
+                  update(c, m, id);
               }
 
               @Override
               public void onDeleted(Context c, int[] ids) {
                   SharedPreferences.Editor e = c.getSharedPreferences(PREFS, 0).edit();
-                  for (int id : ids) e.remove("tr_" + id);
+                  for (int id : ids) {
+                      e.remove("ty_" + id);
+                      e.remove("tr_" + id);
+                  }
                   e.apply();
               }
 
-              static void update(Context c, AppWidgetManager m, int id) {
-                  SharedPreferences p = c.getSharedPreferences(PREFS, 0);
-                  if (!p.contains("tr_" + id)) {
-                      p.edit().putBoolean("tr_" + id, p.getBoolean("pend_tr", false)).apply();
-                  }
-                  boolean tr = p.getBoolean("tr_" + id, false);
-                  boolean h12 = "12".equals(p.getString("fmt", "24"));
-                  String f = h12 ? "h:mm" : "HH:mm";
+              @Override
+              public void onDisabled(Context c) {
+                  if (count(c) == 0) cancel(c);
+              }
 
-                  RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_clock);
-                  v.setInt(R.id.root, "setBackgroundResource", tr ? 0 : R.drawable.widget_bg);
-                  v.setCharSequence(R.id.time, "setFormat12Hour", f);
-                  v.setCharSequence(R.id.time, "setFormat24Hour", f);
-                  v.setCharSequence(R.id.date, "setFormat12Hour", "EEE, d MMM");
-                  v.setCharSequence(R.id.date, "setFormat24Hour", "EEE, d MMM");
+              static Class<?>[] classes() {
+                  return new Class<?>[] { ClockWidgetProvider.class, ClockWidgetWide.class, ClockWidgetTall.class };
+              }
 
-                  Intent open = new Intent(c, MainActivity.class);
-                  PendingIntent pi = PendingIntent.getActivity(c, 0, open,
-                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-                  v.setOnClickPendingIntent(R.id.root, pi);
-                  m.updateAppWidget(id, v);
+              static int count(Context c) {
+                  AppWidgetManager m = AppWidgetManager.getInstance(c);
+                  int n = 0;
+                  for (Class<?> k : classes()) n += m.getAppWidgetIds(new ComponentName(c, k)).length;
+                  return n;
               }
 
               static void refreshAll(Context c) {
                   AppWidgetManager m = AppWidgetManager.getInstance(c);
-                  Class<?>[] list = { ClockWidgetProvider.class, ClockWidgetWide.class };
-                  for (Class<?> k : list) {
+                  for (Class<?> k : classes()) {
                       for (int id : m.getAppWidgetIds(new ComponentName(c, k))) update(c, m, id);
                   }
+                  if (count(c) > 0) schedule(c);
+                  else cancel(c);
               }
-          }
-          EOF
 
-          cat > $PKG/ClockWidgetWide.java <<'EOF'
-          package com.emonscorporation.justclock;
+              static PendingIntent tickIntent(Context c) {
+                  Intent i = new Intent(c, ClockWidgetProvider.class).setAction(TICK);
+                  return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+              }
 
-          public class ClockWidgetWide extends ClockWidgetProvider {
+              static void schedule(Context c) {
+                  AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                  if (am == null) return;
+                  long t = (System.currentTimeMillis() / 60000L + 1L) * 60000L;
+                  PendingIntent pi = tickIntent(c);
+                  try {
+                      if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                          am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi);
+                      } else {
+                          am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi);
+                      }
+                  } catch (SecurityException e) {
+                      am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi);
+                  }
+              }
+
+              static void cancel(Context c) {
+                  AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+                  if (am != null) am.cancel(tickIntent(c));
+              }
+
+              static void update(Context c, AppWidgetManager m, int id) {
+                  try {
+                      SharedPreferences p = c.getSharedPreferences(PREFS, 0);
+                      String cls = ClockWidgetProvider.class.getName();
+                      if (m.getAppWidgetInfo(id) != null) cls = m.getAppWidgetInfo(id).provider.getClassName();
+                      boolean tallP = cls.endsWith("ClockWidgetTall");
+                      boolean wideP = cls.endsWith("ClockWidgetWide");
+
+                      if (!p.contains("ty_" + id)) {
+                          boolean mine = cls.equals(p.getString("pend_cls", ""));
+                          String ty = mine ? p.getString("pend_type", "digital") : (tallP ? "tall" : "digital");
+                          boolean tr = mine ? p.getBoolean("pend_tr", false) : tallP;
+                          SharedPreferences.Editor e = p.edit();
+                          e.putString("ty_" + id, ty);
+                          e.putBoolean("tr_" + id, tr);
+                          if (mine) e.remove("pend_cls");
+                          e.apply();
+                      }
+                      String type = p.getString("ty_" + id, "digital");
+                      boolean tr = p.getBoolean("tr_" + id, false);
+                      boolean h12 = "12".equals(p.getString("fmt", "24"));
+
+                      Bundle o = m.getAppWidgetOptions(id);
+                      float d = c.getResources().getDisplayMetrics().density;
+                      int wdp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+                      int hdp = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
+                      if (wdp <= 0) wdp = tallP ? 300 : (wideP ? 300 : 150);
+                      if (hdp <= 0) hdp = tallP ? 240 : 150;
+                      int pw = Math.max(80, Math.round(wdp * d));
+                      int ph = Math.max(80, Math.round(hdp * d));
+                      double area = (double) pw * ph;
+                      if (area > 900000d) {
+                          double f = Math.sqrt(900000d / area);
+                          pw = (int) (pw * f);
+                          ph = (int) (ph * f);
+                      }
+
+                      ClockPainter.init(c);
+                      Bitmap bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888);
+                      Canvas cv = new Canvas(bmp);
+                      new ClockPainter(cv, pw, ph, h12, Calendar.getInstance()).draw(type, tr);
+
+                      RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_img);
+                      v.setImageViewBitmap(R.id.img, bmp);
+                      Intent open = new Intent(c, MainActivity.class);
+                      PendingIntent pi = PendingIntent.getActivity(c, 1, open,
+                              PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                      v.setOnClickPendingIntent(R.id.root, pi);
+                      m.updateAppWidget(id, v);
+                  } catch (Throwable t) {
+                      // never crash the launcher
+                  }
+              }
           }
           EOF
 
@@ -152,9 +259,17 @@ jobs:
               public void pin(PluginCall call) {
                   Context c = getContext();
                   boolean tr = Boolean.TRUE.equals(call.getBoolean("transparent", false));
-                  boolean wide = Boolean.TRUE.equals(call.getBoolean("wide", false));
+                  String shape = call.getString("shape", "square");
+                  String type = call.getString("type", "digital");
                   String fmt = call.getString("fmt", "24");
+
+                  Class<?> k = ClockWidgetProvider.class;
+                  if ("wide".equals(shape)) k = ClockWidgetWide.class;
+                  if ("tall".equals(shape)) k = ClockWidgetTall.class;
+
                   SharedPreferences.Editor e = c.getSharedPreferences(ClockWidgetProvider.PREFS, 0).edit();
+                  e.putString("pend_cls", k.getName());
+                  e.putString("pend_type", type);
                   e.putBoolean("pend_tr", tr);
                   e.putString("fmt", fmt);
                   e.apply();
@@ -163,8 +278,7 @@ jobs:
                   AppWidgetManager m = AppWidgetManager.getInstance(c);
                   boolean ok = false;
                   if (Build.VERSION.SDK_INT >= 26 && m.isRequestPinAppWidgetSupported()) {
-                      ComponentName cn = new ComponentName(c, wide ? ClockWidgetWide.class : ClockWidgetProvider.class);
-                      ok = m.requestPinAppWidget(cn, null, null);
+                      ok = m.requestPinAppWidget(new ComponentName(c, k), null, null);
                   }
                   r.put("requested", ok);
                   call.resolve(r);
@@ -172,62 +286,565 @@ jobs:
           }
           EOF
 
-          cat > $RES/layout/widget_clock.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:id="@+id/root"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:gravity="center"
-              android:orientation="vertical"
-              android:padding="12dp">
+          cat > $PKG/ClockPainter.java <<'EOF'
+          package com.emonscorporation.justclock;
 
-              <TextClock
-                  android:id="@+id/time"
-                  android:layout_width="match_parent"
-                  android:layout_height="0dp"
-                  android:layout_weight="1"
-                  android:autoSizeMaxTextSize="90sp"
-                  android:autoSizeMinTextSize="20sp"
-                  android:autoSizeTextType="uniform"
-                  android:format12Hour="h:mm"
-                  android:format24Hour="HH:mm"
-                  android:gravity="center"
-                  android:maxLines="1"
-                  android:shadowColor="#66000000"
-                  android:shadowDx="0"
-                  android:shadowDy="1"
-                  android:shadowRadius="6"
-                  android:textColor="#FFFFFF" />
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Matrix;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.Rect;
+          import android.graphics.RectF;
+          import android.graphics.Typeface;
+          import java.text.SimpleDateFormat;
+          import java.util.Calendar;
+          import java.util.GregorianCalendar;
+          import java.util.Locale;
 
-              <TextClock
-                  android:id="@+id/date"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:format12Hour="EEE, d MMM"
-                  android:format24Hour="EEE, d MMM"
-                  android:gravity="center"
-                  android:shadowColor="#66000000"
-                  android:shadowDx="0"
-                  android:shadowDy="1"
-                  android:shadowRadius="6"
-                  android:textColor="#CCFFFFFF"
-                  android:textSize="15sp" />
-          </LinearLayout>
+          final class ClockPainter {
+              static Typeface NUM, SERIF, COND, CASUAL;
+              static final Typeface SANS = Typeface.SANS_SERIF;
+              static final String[] FONT = {
+                  "01110 10001 10011 10101 11001 10001 01110",
+                  "00100 01100 00100 00100 00100 00100 01110",
+                  "01110 10001 00001 00010 00100 01000 11111",
+                  "11110 00001 00001 01110 00001 00001 11110",
+                  "00010 00110 01010 10010 11111 00010 00010",
+                  "11111 10000 11110 00001 00001 10001 01110",
+                  "00110 01000 10000 11110 10001 10001 01110",
+                  "11111 00001 00010 00100 01000 01000 01000",
+                  "01110 10001 10001 01110 10001 10001 01110",
+                  "01110 10001 10001 01111 00001 00010 01100"
+              };
+
+              static void init(Context c) {
+                  if (NUM != null) return;
+                  try {
+                      NUM = Typeface.createFromAsset(c.getAssets(), "public/digits.ttf");
+                  } catch (Exception e) {
+                      NUM = Typeface.SANS_SERIF;
+                  }
+                  SERIF = Typeface.SERIF;
+                  COND = Typeface.create("sans-serif-condensed-light", Typeface.NORMAL);
+                  CASUAL = Typeface.create("casual", Typeface.BOLD);
+              }
+
+              final Canvas cv;
+              final float w, h, u, cx, cy;
+              final boolean h12;
+              final Calendar now;
+
+              ClockPainter(Canvas cv, int w, int h, boolean h12, Calendar now) {
+                  this.cv = cv;
+                  this.w = w;
+                  this.h = h;
+                  this.u = Math.min(w, h) / 100f;
+                  this.cx = w / 2f;
+                  this.cy = h / 2f;
+                  this.h12 = h12;
+                  this.now = now;
+              }
+
+              /* ---------- helpers ---------- */
+              static int C(String s) { return Color.parseColor(s); }
+              static String pad(int n) { return n < 10 ? "0" + n : "" + n; }
+
+              static Paint P(int color, float size, Typeface tf, Paint.Style st, float sw) {
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  p.setColor(color);
+                  p.setTextSize(size);
+                  if (tf != null) p.setTypeface(tf);
+                  p.setStyle(st);
+                  p.setStrokeWidth(sw);
+                  p.setStrokeCap(Paint.Cap.ROUND);
+                  p.setStrokeJoin(Paint.Join.ROUND);
+                  return p;
+              }
+              static Paint F(int color) { return P(color, 0, null, Paint.Style.FILL, 0); }
+              static Paint S(int color, float sw) { return P(color, 0, null, Paint.Style.STROKE, sw); }
+
+              static int mix(int a, int b, float t) {
+                  return Color.rgb(
+                      Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                      Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                      Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+              }
+
+              String hh() {
+                  int x = now.get(Calendar.HOUR_OF_DAY);
+                  if (h12) x = (x % 12 == 0) ? 12 : x % 12;
+                  return pad(x);
+              }
+              String mm() { return pad(now.get(Calendar.MINUTE)); }
+              String dd() { return pad(now.get(Calendar.DAY_OF_MONTH)); }
+              String fmt(String pattern) { return new SimpleDateFormat(pattern, Locale.UK).format(now.getTime()); }
+
+              float tw(String s, float size, Typeface dtf, Typeface otf) {
+                  Paint a = P(0, size, dtf, Paint.Style.FILL, 0);
+                  Paint b = P(0, size, otf, Paint.Style.FILL, 0);
+                  float t = 0;
+                  for (char ch : s.toCharArray()) t += (Character.isDigit(ch) ? a : b).measureText(String.valueOf(ch));
+                  return t;
+              }
+
+              // text: x = centre (align 0), left (-1) or right (1); c = vertical centre
+              void txt(String s, float x, float c, float size, int color, int align, Typeface d, Typeface o, int stroke, float sw) {
+                  Paint a = P(color, size, d, Paint.Style.FILL, 0);
+                  Paint b = P(color, size, o, Paint.Style.FILL, 0);
+                  Rect r = new Rect();
+                  a.getTextBounds("0", 0, 1, r);
+                  float base = c + r.height() / 2f;
+                  float width = tw(s, size, d, o);
+                  float px = align == 0 ? x - width / 2f : (align < 0 ? x : x - width);
+                  for (char ch : s.toCharArray()) {
+                      String t = String.valueOf(ch);
+                      boolean dg = Character.isDigit(ch);
+                      Paint p = dg ? a : b;
+                      if (stroke != 0) cv.drawText(t, px, base, P(stroke, size, dg ? d : o, Paint.Style.STROKE, sw));
+                      cv.drawText(t, px, base, p);
+                      px += p.measureText(t);
+                  }
+              }
+              void txt(String s, float x, float c, float size, int color) {
+                  txt(s, x, c, size, color, 0, NUM, SANS, 0, 0);
+              }
+              void txtL(String s, float x, float c, float size, int color) {
+                  txt(s, x, c, size, color, -1, NUM, SANS, 0, 0);
+              }
+
+              float[] pol(float a, float r) {
+                  double t = Math.toRadians(a);
+                  return new float[] { (float) (100 + r * Math.sin(t)), (float) (100 - r * Math.cos(t)) };
+              }
+              void hand(float a, float tail, float len, float sw, int col) { hand(a, tail, len, sw, col, 100, 100); }
+              void hand(float a, float tail, float len, float sw, int col, float ox, float oy) {
+                  double t = Math.toRadians(a);
+                  float x1 = (float) (ox + len * Math.sin(t)), y1 = (float) (oy - len * Math.cos(t));
+                  float x2 = (float) (ox - tail * Math.sin(t)), y2 = (float) (oy + tail * Math.cos(t));
+                  cv.drawLine(x2, y2, x1, y1, S(col, sw));
+              }
+              float[] ang() {
+                  int mi = now.get(Calendar.MINUTE);
+                  float hr = (now.get(Calendar.HOUR_OF_DAY) % 12) + mi / 60f;
+                  return new float[] { hr * 30f, mi * 6f };
+              }
+              void begin(float k, float vw, float vh) {
+                  cv.save();
+                  cv.translate(cx - vw * k / 2f, cy - vh * k / 2f);
+                  cv.scale(k, k);
+              }
+
+              /* ---------- entry ---------- */
+              void draw(String type, boolean tr) {
+                  if (!tr) cv.drawRoundRect(new RectF(0, 0, w, h), 12 * u, 12 * u, F(C("#1c1d24")));
+                  switch (type) {
+                      case "blob": blob(); break;
+                      case "quad": quad(); break;
+                      case "brush": brush(); break;
+                      case "outline": outline(); break;
+                      case "serif": serifSplit(); break;
+                      case "dial1": dial1(); break;
+                      case "dial2": dial2(); break;
+                      case "stack": stack(); break;
+                      case "dial3": dial3(); break;
+                      case "serifdate": serifDate(); break;
+                      case "pixel": pixel(); break;
+                      case "wide": wideDial(); break;
+                      case "cal": cal(); break;
+                      case "agenda": agenda(); break;
+                      case "geo": geo(); break;
+                      case "dot": dot(); break;
+                      case "ios": ios(); break;
+                      case "ios2": ios2(); break;
+                      case "tall": tall(); break;
+                      default: digital(); break;
+                  }
+              }
+
+              /* ---------- designs ---------- */
+              void digital() {
+                  String t = hh() + ":" + mm();
+                  float size = 100f * (w * 0.82f) / tw(t, 100f, NUM, SANS);
+                  size = Math.min(size, h * 0.5f / 0.72f);
+                  float yc = cy - size * 0.12f;
+                  txt(t, cx, yc, size, Color.WHITE);
+                  txt(fmt("EEE, d MMM"), cx, yc + size * 0.36f + size * 0.2f, size * 0.17f, C("#d0d0d8"));
+              }
+
+              void tall() {
+                  String t = hh() + ":" + mm();
+                  txt(fmt("MMM d EEE"), cx, h * 0.06f, Math.min(w, h * 1.2f) * 0.055f, Color.WHITE, 0, SANS, SANS, 0, 0);
+                  Paint p = P(Color.WHITE, 300f, COND, Paint.Style.FILL, 0);
+                  Rect b = new Rect();
+                  p.getTextBounds(t, 0, t.length(), b);
+                  float tx = w * 0.09f, ty = h * 0.13f, tww = w * 0.82f, th = h * 0.85f;
+                  cv.save();
+                  cv.translate(tx, ty);
+                  cv.scale(tww / b.width(), th / b.height());
+                  cv.drawText(t, -b.left, -b.top, p);
+                  cv.restore();
+              }
+
+              void blob() {
+                  float s = 34 * u, gap = 4 * u;
+                  float x0 = cx - (2 * s + gap) / 2f, y0 = cy - (s + 11 * u) / 2f;
+                  Path p = new Path();
+                  p.moveTo(32, 6); p.lineTo(68, 6);
+                  p.cubicTo(80, 6, 84, 16, 86, 26); p.cubicTo(87, 32, 94, 36, 94, 50);
+                  p.cubicTo(94, 64, 87, 68, 86, 74); p.cubicTo(84, 84, 80, 94, 68, 94);
+                  p.lineTo(32, 94);
+                  p.cubicTo(20, 94, 16, 84, 14, 74); p.cubicTo(13, 68, 6, 64, 6, 50);
+                  p.cubicTo(6, 36, 13, 32, 14, 26); p.cubicTo(16, 16, 20, 6, 32, 6);
+                  p.close();
+                  Matrix m = new Matrix();
+                  m.setScale(s / 100f, s / 100f);
+                  m.postTranslate(x0, y0);
+                  p.transform(m);
+                  cv.drawPath(p, F(C("#c6f56b")));
+                  txt(hh(), x0 + s / 2f, y0 + s / 2f, 15 * u, C("#111111"));
+                  RectF r = new RectF(x0 + s + gap, y0, x0 + 2 * s + gap, y0 + s);
+                  cv.drawRoundRect(r, 9 * u, 9 * u, S(C("#c6f56b"), 1.3f * u));
+                  txt(mm(), r.centerX(), r.centerY(), 15 * u, Color.WHITE);
+                  txt(fmt("EEEE").toUpperCase() + " \u2022 " + fmt("dd MMM").toUpperCase(), cx, y0 + s + 8 * u, 5.6f * u, Color.WHITE, 0, NUM, SANS, 0, 0);
+              }
+
+              void quad() {
+                  float s = 31 * u, g = 3 * u;
+                  float x0 = cx - (2 * s + g) / 2f, y0 = cy - (2 * s + g) / 2f;
+                  RectF a = new RectF(x0, y0, x0 + s, y0 + s);
+                  RectF b = new RectF(x0 + s + g, y0, x0 + 2 * s + g, y0 + s);
+                  RectF c = new RectF(x0, y0 + s + g, x0 + s, y0 + 2 * s + g);
+                  RectF d = new RectF(x0 + s + g, y0 + s + g, x0 + 2 * s + g, y0 + 2 * s + g);
+                  cv.drawRoundRect(a, s / 2f, s * 0.58f, F(C("#ececec")));
+                  txt(hh(), a.centerX(), a.centerY(), 15 * u, C("#333333"));
+                  cv.drawRoundRect(b, 9 * u, 9 * u, S(C("#dddddd"), 1.2f * u));
+                  txt(mm(), b.centerX(), b.centerY(), 15 * u, Color.WHITE);
+                  cv.drawOval(c, F(Color.BLACK));
+                  txt(dd(), c.centerX(), c.centerY(), 15 * u, C("#aaaaaa"));
+                  cv.drawRoundRect(d, s * 0.4f, s * 0.4f, F(Color.BLACK));
+                  txt(fmt("EEE").toUpperCase(), d.centerX(), d.centerY(), 11 * u, C("#bbbbbb"));
+              }
+
+              void brush() {
+                  Typeface t = CASUAL;
+                  int lime = C("#d9f66f"), cream = C("#fbf3e6");
+                  txt(hh(), w * 0.22f, h * 0.05f + 29 * u, 58 * u, lime, -1, t, t, 0, 0);
+                  txt(mm(), w * 0.43f, h * 0.27f + 29 * u, 58 * u, lime, -1, t, t, 0, 0);
+                  txt(fmt("MMMM").toUpperCase(), w * 0.60f, h * 0.09f + 7.5f * u, 15 * u, cream, -1, t, t, 0, 0);
+                  float ccx = w * 0.79f + 11 * u, ccy = h * 0.30f + 11 * u;
+                  cv.drawCircle(ccx, ccy, 11 * u, F(cream));
+                  txt(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), ccx, ccy, 13 * u, C("#111111"), 0, t, t, 0, 0);
+                  txt("TODAY IS", w * 0.07f, h * 0.57f + 3.5f * u, 7 * u, cream, -1, t, t, 0, 0);
+                  String day = fmt("EEEE").toUpperCase();
+                  float tww = tw(day, 12 * u, t, t);
+                  float px = w * 0.06f, py = h * 0.66f, ph = 12 * u + 3.2f * u;
+                  RectF r = new RectF(px, py, px + tww + 10 * u, py + ph);
+                  cv.save();
+                  cv.rotate(-4, r.centerX(), r.centerY());
+                  cv.drawRoundRect(r, 9 * u, 9 * u, F(cream));
+                  txt(day, r.centerX(), r.centerY(), 12 * u, C("#111111"), 0, t, t, 0, 0);
+                  cv.restore();
+              }
+
+              void outline() {
+                  String t = hh() + ":" + mm();
+                  txt(t, cx, cy, 27 * u, Color.WHITE, 0, NUM, SANS, C("#6c7378"), 0.9f * u);
+              }
+
+              void serifSplit() {
+                  float size = 30 * u;
+                  String a = hh(), b = mm();
+                  float wa = tw(a, size, SERIF, SERIF), wb = tw(b, size, SERIF, SERIF), g = 3 * u, line = 0.7f * u;
+                  float x0 = cx - (wa + g + line + g + wb) / 2f;
+                  float yc = cy - 4 * u;
+                  int col = C("#eaf6ff");
+                  txt(a, x0, yc, size, col, -1, SERIF, SERIF, 0, 0);
+                  cv.drawRect(x0 + wa + g, yc - 11 * u, x0 + wa + g + line, yc + 11 * u, F(C("#777788")));
+                  txt(b, x0 + wa + g + line + g, yc, size, col, -1, SERIF, SERIF, 0, 0);
+                  txt(fmt("d MMM") + ", " + fmt("EEEE"), cx, yc + 22 * u, 6 * u, Color.WHITE);
+              }
+
+              void serifDate() {
+                  float size = 31 * u;
+                  txt(hh() + ":" + mm(), cx, cy + 5 * u, size, C("#d4d8ff"), 0, SERIF, SERIF, 0, 0);
+                  txt(fmt("EEEE") + ", " + fmt("dd MMMM"), cx, cy - 17 * u, 6.6f * u, C("#cfd3f5"));
+              }
+
+              void stack() {
+                  float size = 47 * u;
+                  float dw = tw("0", size, NUM, SANS) * 0.96f;
+                  String hs = hh(), ms = mm();
+                  int[] col = { Color.WHITE, C("#e6c8ee"), C("#cbbcf2"), Color.WHITE };
+                  int st = C("#555555");
+                  String[] dg = { hs.substring(0, 1), hs.substring(1, 2), ms.substring(0, 1), ms.substring(1, 2) };
+                  for (int i = 0; i < 4; i++) {
+                      float x = cx + (i % 2 == 0 ? -dw / 2f : dw / 2f);
+                      float y = cy + (i < 2 ? -19 * u : 19 * u);
+                      txt(dg[i], x, y, size, col[i], 0, NUM, SANS, st, 0.9f * u);
+                  }
+              }
+
+              void dial1() {
+                  begin(0.43f * u, 200, 200);
+                  cv.drawCircle(100, 100, 98, F(Color.BLACK));
+                  int g = C("#eeeeee");
+                  Paint fp = F(g);
+                  int[] ks = { 1, 2, 4, 5, 7, 8, 10, 11 };
+                  for (int q : ks) {
+                      float[] a = pol(q * 30 - 5, 92), b = pol(q * 30 + 5, 92), c = pol(q * 30, 70);
+                      Path t = new Path();
+                      t.moveTo(a[0], a[1]); t.lineTo(b[0], b[1]); t.lineTo(c[0], c[1]); t.close();
+                      cv.drawPath(t, fp);
+                  }
+                  txt("0", 100, 37.6f, 40, g);
+                  txt("3", 156, 99.6f, 40, g);
+                  txt("6", 100, 163.6f, 40, g);
+                  txt("9", 44, 99.6f, 40, g);
+                  float[] a = ang();
+                  hand(a[0], 8, 48, 11, C("#dcdcdc"));
+                  hand(a[0], 8, 45, 5, Color.BLACK);
+                  hand(a[1], 8, 76, 9, C("#dcdcdc"));
+                  hand(a[1], 8, 73, 3.4f, Color.BLACK);
+                  cv.drawCircle(100, 100, 6, F(C("#bbbbbb")));
+                  cv.restore();
+              }
+
+              void dial2() {
+                  begin(0.43f * u, 200, 200);
+                  cv.drawCircle(100, 100, 98, F(C("#e9e9ec")));
+                  Paint tp = S(C("#888888"), 0.8f);
+                  for (int k = 0; k < 12; k++) {
+                      float[] p = pol(k * 30, 24), q = pol(k * 30, 98);
+                      cv.drawLine(p[0], p[1], q[0], q[1], tp);
+                  }
+                  int[] an = { 0, 60, 120, 180, 240, 300 };
+                  String[] lab = { "12", "2", "4", "6", "8", "10" };
+                  for (int i = 0; i < 6; i++) {
+                      float[] p = pol(an[i], 68);
+                      float rot = (an[i] == 0 || an[i] == 180) ? 0 : (an[i] > 90 && an[i] < 270 ? an[i] - 180 : an[i]);
+                      cv.save();
+                      cv.rotate(rot, p[0], p[1]);
+                      txt(lab[i], p[0], p[1], 32, C("#161616"));
+                      cv.restore();
+                  }
+                  float[] a = ang();
+                  int ink = C("#1a1a1a");
+                  hand(a[0], 8, 46, 6, ink);
+                  hand(a[1], 8, 78, 4, ink);
+                  cv.drawCircle(100, 100, 4.5f, F(ink));
+                  cv.restore();
+              }
+
+              void dial3() {
+                  begin(0.43f * u, 200, 200);
+                  int lime = C("#b6f46f");
+                  cv.drawCircle(100, 100, 98, F(C("#3f2397")));
+                  Paint tp = S(lime, 5);
+                  for (int k = 0; k < 12; k++) {
+                      if (k % 3 == 0) continue;
+                      float[] p = pol(k * 30, 80), q = pol(k * 30, 96);
+                      cv.drawLine(p[0], p[1], q[0], q[1], tp);
+                  }
+                  txt("12", 100, 37.6f, 40, lime);
+                  txt("9", 44, 99.6f, 40, lime);
+                  txt("6", 100, 163.6f, 40, lime);
+                  cv.drawRoundRect(new RectF(134, 87, 172, 113), 4, 4, S(Color.WHITE, 2));
+                  txt(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), 153, 99.8f, 20, Color.WHITE);
+                  float[] a = ang();
+                  hand(a[0], 8, 56, 14, lime);
+                  hand(a[1], 10, 84, 3.4f, Color.WHITE);
+                  cv.drawCircle(100, 100, 5, F(C("#3f2397")));
+                  cv.restore();
+              }
+
+              void ray(float a, float f1, float f2, int col, float sw) {
+                  double t = Math.toRadians(a);
+                  double dx = Math.sin(t), dy = -Math.cos(t);
+                  double T = Math.min(Math.abs(dx) > 1e-9 ? 88 / Math.abs(dx) : 1e9, Math.abs(dy) > 1e-9 ? 40 / Math.abs(dy) : 1e9);
+                  cv.drawLine((float) (100 + dx * T * f1), (float) (50 + dy * T * f1), (float) (100 + dx * T * f2), (float) (50 + dy * T * f2), S(col, sw));
+              }
+
+              void wideDial() {
+                  float k = Math.min(w * 0.94f / 200f, h * 0.94f / 100f);
+                  begin(k, 200, 100);
+                  cv.drawRoundRect(new RectF(2, 2, 198, 98), 44, 44, F(Color.BLACK));
+                  for (int i = 0; i < 60; i++) if (i % 5 != 0) ray(i * 6, 0.9f, 0.96f, C("#5a5a5a"), 0.6f);
+                  for (int q = 0; q < 12; q++) if (q % 3 != 0) ray(q * 30, 0.5f, 0.94f, Color.WHITE, 1.5f);
+                  int red = C("#e5483f");
+                  txt("12", 100, 26.2f, 19, red);
+                  txt("6", 100, 73.2f, 19, red);
+                  txt("9", 30, 50.2f, 19, red);
+                  txt("3", 172, 50.2f, 19, red);
+                  String wdn = fmt("EEE").toUpperCase();
+                  txtL(wdn, 126, 51.6f, 9.5f, red);
+                  txtL(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), 126 + tw(wdn + " ", 9.5f, NUM, SANS), 51.6f, 9.5f, Color.WHITE);
+                  float[] a = ang();
+                  hand(a[0], 0, 28, 5.5f, Color.WHITE, 100, 50);
+                  hand(a[1], 0, 40, 5.5f, Color.WHITE, 100, 50);
+                  cv.drawCircle(100, 50, 3, F(Color.BLACK));
+                  cv.drawCircle(100, 50, 3, S(red, 1));
+                  cv.restore();
+              }
+
+              void matrix(String s, boolean square, int c1, int c2, boolean grad, float width, float mcx, float mcy) {
+                  int W = -1;
+                  for (char ch : s.toCharArray()) W += ch == ':' ? 2 : 6;
+                  float cell = width / W;
+                  float x0 = mcx - width / 2f, y0 = mcy - 3.5f * cell;
+                  Paint p = F(c1);
+                  int x = 0;
+                  for (char ch : s.toCharArray()) {
+                      if (ch == ':') {
+                          mc(p, square, x0, y0, cell, x, 2, W, c1, c2, grad);
+                          mc(p, square, x0, y0, cell, x, 4, W, c1, c2, grad);
+                          x += 2;
+                          continue;
+                      }
+                      String[] rows = FONT[ch - '0'].split(" ");
+                      for (int r = 0; r < 7; r++) {
+                          for (int i = 0; i < 5; i++) {
+                              if (rows[r].charAt(i) == '1') mc(p, square, x0, y0, cell, x + i, r, W, c1, c2, grad);
+                          }
+                      }
+                      x += 6;
+                  }
+              }
+              void mc(Paint p, boolean square, float x0, float y0, float cell, int cxi, int r, int W, int c1, int c2, boolean grad) {
+                  p.setColor(grad ? mix(c1, c2, (cxi + 0.5f) / W) : c1);
+                  if (square) {
+                      float l = x0 + (cxi + 0.07f) * cell, t = y0 + (r + 0.07f) * cell;
+                      cv.drawRoundRect(new RectF(l, t, l + 0.86f * cell, t + 0.86f * cell), 0.14f * cell, 0.14f * cell, p);
+                  } else {
+                      cv.drawCircle(x0 + (cxi + 0.5f) * cell, y0 + (r + 0.5f) * cell, 0.42f * cell, p);
+                  }
+              }
+
+              void pixel() {
+                  float width = 84 * u;
+                  float cell = width / 25f;
+                  float groupH = 4.6f * u + 4 * u + 7 * cell;
+                  float top = cy - groupH / 2f;
+                  txt(fmt("dd MMM").toUpperCase() + ", " + fmt("EEEE").toUpperCase(), cx, top + 2.3f * u, 4.6f * u, C("#d8d8dc"));
+                  matrix(hh() + ":" + mm(), true, C("#f5b5e3"), C("#a9c9ff"), true, width, cx, top + 8.6f * u + 3.5f * cell);
+              }
+
+              void dot() {
+                  float width = 84 * u;
+                  float cell = width / 25f;
+                  float yc = cy - 4 * u;
+                  matrix(hh() + ":" + mm(), false, Color.WHITE, Color.WHITE, false, width, cx, yc);
+                  txtL(fmt("EEE").toUpperCase() + ", " + fmt("dd MMM").toUpperCase(), cx - 42 * u + 0.08f * width, yc + 3.5f * cell + 5.5f * u, 5 * u, C("#c8c8cc"));
+              }
+
+              void cal() {
+                  float cw = 82 * u, pd = 5 * u, cell = (cw - 2 * pd) / 7f;
+                  int y = now.get(Calendar.YEAR), mo = now.get(Calendar.MONTH);
+                  Calendar f = new GregorianCalendar(y, mo, 1);
+                  int first = f.get(Calendar.DAY_OF_WEEK) - 1;
+                  int dim = f.getActualMaximum(Calendar.DAY_OF_MONTH);
+                  int prev = new GregorianCalendar(y, mo - 1, 1).getActualMaximum(Calendar.DAY_OF_MONTH);
+                  int cells = ((first + dim + 6) / 7) * 7;
+                  int rows = cells / 7;
+                  float ch = pd + 8.4f * u + (rows + 1) * cell + pd;
+                  float left = cx - cw / 2f, top = cy - ch / 2f;
+                  cv.drawRoundRect(new RectF(left, top, left + cw, top + ch), 9 * u, 9 * u, F(Color.BLACK));
+                  int red = C("#ff3b30");
+                  txt(fmt("MMMM").toUpperCase(), left + pd, top + pd + 3.2f * u, 6.4f * u, red, -1, NUM, SANS, 0, 0);
+                  txt(String.valueOf(y), left + cw - pd, top + pd + 3.2f * u, 6.4f * u, Color.WHITE, 1, NUM, SANS, 0, 0);
+                  String wk = "SMTWTFS";
+                  int dim55 = Color.argb(140, 255, 255, 255);
+                  for (int i = 0; i < 7; i++) {
+                      txt(wk.substring(i, i + 1), left + pd + cell * (i + 0.5f), top + pd + 8.4f * u + cell / 2f, 5.6f * u, dim55);
+                  }
+                  int today = now.get(Calendar.DAY_OF_MONTH);
+                  for (int i = 0; i < cells; i++) {
+                      int d = i - first + 1;
+                      float xc = left + pd + cell * (i % 7 + 0.5f);
+                      float yc = top + pd + 8.4f * u + cell * (i / 7 + 1.5f);
+                      if (d < 1) txt(String.valueOf(prev + d), xc, yc, 5.6f * u, Color.argb(89, 255, 255, 255));
+                      else if (d > dim) txt(String.valueOf(d - dim), xc, yc, 5.6f * u, Color.argb(89, 255, 255, 255));
+                      else {
+                          if (d == today) cv.drawCircle(xc, yc, cell / 2f, F(red));
+                          txt(String.valueOf(d), xc, yc, 5.6f * u, Color.WHITE);
+                      }
+                  }
+              }
+
+              void agenda() {
+                  float cw = 80 * u;
+                  RectF r = new RectF(cx - cw / 2f, cy - 24 * u, cx + cw / 2f, cy + 24 * u);
+                  cv.drawRoundRect(r, 10 * u, 10 * u, F(C("#0c0d10")));
+                  txt(fmt("EEEE").toUpperCase(), r.left + 6 * u, r.top + 10 * u, 6.2f * u, C("#c9bdf0"), -1, NUM, SANS, 0, 0);
+                  txt(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), r.left + 6 * u, r.top + 26 * u, 15 * u, Color.WHITE, -1, NUM, SANS, 0, 0);
+                  txt(fmt("MMMM"), r.left + 6 * u, r.top + 41 * u, 6.4f * u, C("#b79bea"), -1, NUM, SANS, 0, 0);
+              }
+
+              void geo() {
+                  float total = 62 * u, g = 1 * u, cell = (total - g) / 2f;
+                  float x0 = cx - total / 2f, y0 = cy - total / 2f;
+                  String hs = hh(), ms = mm();
+                  String[] dg = { hs.substring(0, 1), hs.substring(1, 2), ms.substring(0, 1), ms.substring(1, 2) };
+                  int pink = C("#f0b8cc");
+                  float[] dx = { 12, 38, 12, 38 }, dy = { 12, 12, 38, 38 };
+                  for (int i = 0; i < 4; i++) {
+                      float ox = x0 + (i % 2) * (cell + g), oy = y0 + (i / 2) * (cell + g);
+                      float k = cell / 50f;
+                      cv.save();
+                      cv.translate(ox, oy);
+                      cv.scale(k, k);
+                      cv.drawRoundRect(new RectF(2, 2, 48, 48), 3, 3, S(pink, 1.6f));
+                      cv.drawLine(25, 2, 25, 48, S(pink, 1.1f));
+                      cv.drawLine(2, 25, 48, 25, S(pink, 1.1f));
+                      txt(dg[i], 25, 25, 34, Color.TRANSPARENT, 0, NUM, SANS, pink, 1.5f);
+                      int q = (dg[i].charAt(0) - '0') % 4;
+                      cv.drawCircle(dx[q], dy[q], 5, F(C("#9ed49a")));
+                      cv.restore();
+                  }
+              }
+
+              void ios() {
+                  float s = 74 * u;
+                  RectF r = new RectF(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f);
+                  cv.drawRoundRect(r, 17 * u, 17 * u, F(Color.WHITE));
+                  String a = fmt("EEE"), b = " " + fmt("MMM");
+                  float wa = tw(a, 11 * u, NUM, SANS), wb = tw(b, 11 * u, NUM, SANS);
+                  float x0 = cx - (wa + wb) / 2f;
+                  txt(a, x0, r.top + 16 * u, 11 * u, C("#ff3b30"), -1, NUM, SANS, 0, 0);
+                  txt(b, x0 + wa, r.top + 16 * u, 11 * u, C("#8e8e93"), -1, NUM, SANS, 0, 0);
+                  txt(String.valueOf(now.get(Calendar.DAY_OF_MONTH)), cx, cy + 5.5f * u, 42 * u, Color.BLACK);
+              }
+
+              void ios2() {
+                  float s = 74 * u;
+                  RectF r = new RectF(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f);
+                  cv.drawRoundRect(r, 17 * u, 17 * u, F(Color.WHITE));
+                  txt(fmt("EEE"), r.right - 9 * u, r.top + 11.5f * u, 9 * u, C("#ff3b30"), 1, SERIF, SERIF, 0, 0);
+                  txt(dd(), cx, cy + 2.5f * u, 52 * u, Color.BLACK, 0, SERIF, SERIF, 0, 0);
+              }
+          }
           EOF
 
-          cat > $RES/drawable/widget_bg.xml <<'EOF'
+          cat > $RES/layout/widget_img.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
-          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-              <solid android:color="#E61C1D24" />
-              <corners android:radius="26dp" />
-          </shape>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <ImageView
+                  android:id="@+id/img"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitCenter" />
+          </FrameLayout>
           EOF
 
           cat > $RES/xml/clock_widget_info.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:initialLayout="@layout/widget_clock"
+              android:initialLayout="@layout/widget_img"
               android:minWidth="110dp"
               android:minHeight="110dp"
               android:targetCellWidth="2"
@@ -240,7 +857,7 @@ jobs:
           cat > $RES/xml/clock_widget_wide_info.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:initialLayout="@layout/widget_clock"
+              android:initialLayout="@layout/widget_img"
               android:minWidth="250dp"
               android:minHeight="110dp"
               android:targetCellWidth="4"
@@ -250,24 +867,40 @@ jobs:
               android:widgetCategory="home_screen" />
           EOF
 
+          cat > $RES/xml/clock_widget_tall_info.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_img"
+              android:minWidth="250dp"
+              android:minHeight="180dp"
+              android:targetCellWidth="4"
+              android:targetCellHeight="3"
+              android:resizeMode="horizontal|vertical"
+              android:updatePeriodMillis="0"
+              android:widgetCategory="home_screen" />
+          EOF
+
           python3 - <<'PY'
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
           if 'ClockWidgetProvider' not in s:
-              r = '''
-              <receiver android:name=".ClockWidgetProvider" android:exported="true" android:label="Clock">
+              perms = ''
+              for n in ['SCHEDULE_EXACT_ALARM', 'USE_EXACT_ALARM']:
+                  if n not in s:
+                      perms += '    <uses-permission android:name="android.permission.' + n + '" />\n'
+              def rec(cls, label, info):
+                  return '''
+              <receiver android:name=".%s" android:exported="true" android:label="%s">
                   <intent-filter>
                       <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      <action android:name="android.intent.action.TIME_SET" />
+                      <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                   </intent-filter>
-                  <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget_info" />
+                  <meta-data android:name="android.appwidget.provider" android:resource="@xml/%s" />
               </receiver>
-              <receiver android:name=".ClockWidgetWide" android:exported="true" android:label="Clock (wide)">
-                  <intent-filter>
-                      <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                  </intent-filter>
-                  <meta-data android:name="android.appwidget.provider" android:resource="@xml/clock_widget_wide_info" />
-              </receiver>
-          '''
+          ''' % (cls, label, info)
+              r = rec('ClockWidgetProvider', 'Clock', 'clock_widget_info') + rec('ClockWidgetWide', 'Clock (wide)', 'clock_widget_wide_info') + rec('ClockWidgetTall', 'Clock (tall)', 'clock_widget_tall_info')
+              s = s.replace('<application', perms + '    <application', 1)
               s = s.replace('</application>', r + '    </application>')
               open(p, 'w').write(s)
           PY
